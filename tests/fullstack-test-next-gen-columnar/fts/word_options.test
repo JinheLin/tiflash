@@ -117,8 +117,7 @@ id
 
 # Equivalent option order must bind to the same scoring expression.
 mysql> set session tidb_isolation_read_engines='tiflash';
-    select id, fts_match_word('revov', title, distance => 1, last_as_prefix => true) as s from test.fts_ci_word_options
-    where fts_match_word('revov', title, last_as_prefix => true, distance => 1) order by id;
+    select id, fts_match_word('revov', title, distance => 1, last_as_prefix => true) as s from test.fts_ci_word_options where fts_match_word('revov', title, last_as_prefix => true, distance => 1) order by id;
 id	s
 1	1
 4	1
