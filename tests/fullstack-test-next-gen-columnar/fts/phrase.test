@@ -32,10 +32,13 @@ mysql> insert into test.fts_ci_phrase values
     (9,'database very slow recovery',NULL,NULL,'a',1),
     (10,'database very slow manual recovery',NULL,NULL,'a',1),
     (11,'alpha gap bravo gap charlie',NULL,NULL,'b',1),
-    (12,'bravo',NULL,NULL,'b',1);
+    (12,'bravo',NULL,NULL,'b',1),
+    (13,'lima lima mango mango',NULL,NULL,'b',1),
+    (14,'lima mango lima mango',NULL,NULL,'b',1),
+    (15,'lima mango pear peach',NULL,NULL,'b',1);
 
 for> phase unindexed indexed mixed
-func> fts_state prepare {phase} fts_ci_phrase "id in (1,5)" title body caption
+func> fts_state prepare {phase} fts_ci_phrase "id in (1,5,13)" title body caption
 
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_phrase where fts_match_phrase('database recovery', title) order by id;
@@ -90,6 +93,16 @@ mysql> set session tidb_isolation_read_engines='tiflash';
     select count(*) as hits from test.fts_ci_phrase where fts_match_phrase('bravo bravo', title, slop => 1);
 hits
 0
+
+# All three titles have four tokens. Rows 13 and 14 each have two matches.
+# In mixed reads row 13 is evaluated by the fallback and row 14 by the index.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with hits as (
+        select id, fts_score() as s from test.fts_ci_phrase where fts_match_phrase('lima mango', title, slop => 1))
+    select count(*) as hits, abs(max(if(id=13,s,null)) - max(if(id=14,s,null))) < 1e-5 as equal_tf,
+           max(if(id=13,s,null)) > max(if(id=15,s,null)) as higher_tf from hits;
+hits	equal_tf	higher_tf
+3	1	1
 
 # The Japanese tokenizer skips punctuation. The extra token 大阪 costs one position.
 mysql> set session tidb_isolation_read_engines='tiflash';
@@ -172,7 +185,7 @@ mysql> set session tidb_isolation_read_engines='tiflash';
 id
 2
 
-func> fts_state check {phase} fts_ci_phrase "id in (1,5)" title body caption
+func> fts_state check {phase} fts_ci_phrase "id in (1,5,13)" title body caption
 endfor>
 func> fts_state resume
 
