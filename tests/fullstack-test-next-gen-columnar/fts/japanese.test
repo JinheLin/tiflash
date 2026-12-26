@@ -65,6 +65,15 @@ id
 6
 7
 
+# Explicit AND requires both 東京 and 都 from the Japanese tokenizer.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_ja_lang where fts_match_word('東京都', body with parser japanese, operator => 'AND') order by id;
+id
+1
+2
+3
+4
+
 # Bind each Japanese predicate independently and score only the positive match.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id, fts_score() > 0 as scored from test.fts_ci_ja_lang where fts_match_word('東京', body with parser japanese) and not fts_match_word('天気予報', body) order by id;
@@ -104,6 +113,14 @@ mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.ft
 id
 11
 15
+
+# One character edit covers both spellings. Row 11 still contributes just one point.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() as s from test.fts_ci_ja_norm where fts_match_word('徳島', body, distance => 1) order by id;
+id	s
+11	1
+14	1
+15	1
 
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_ja_norm where fts_match_word('行なう', body) order by id;
 id
@@ -234,6 +251,13 @@ id
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_ja_query where fts_match_word('カフェ', body) order by id;
 id
 13
+
+# The prefix matches both the longer dictionary entry and the complete token.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() as s from test.fts_ci_ja_query where fts_match_word('カフェ', body, last_as_prefix => true) order by id;
+id	s
+12	1
+13	1
 
 # SQL-visible token boundaries from clara_fts/src/tokenizer/japanese_v1.rs.
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_ja_tokens where fts_match_word('tokyo', body) order by id;

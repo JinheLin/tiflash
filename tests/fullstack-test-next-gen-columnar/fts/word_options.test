@@ -1,0 +1,150 @@
+# Copyright 2026 PingCAP, Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# The same query must find identical rows through fallback, postings, and both.
+mysql> drop table if exists test.fts_ci_word_options;
+mysql> create table test.fts_ci_word_options (
+    id int primary key, title text, body text, label varchar(64), path varchar(64),
+    fulltext index ft(title with (standard, ngram(min_gram=3,max_gram=3)),
+    body with (multilingual), label with (exact), path with (path_hierarchy(delimiter='/'))));
+
+func> wait_table test fts_ci_word_options
+func> fts_state pause fts_ci_word_options
+mysql> insert into test.fts_ci_word_options values
+    (1,'Recovery of a database','other','database recovery','/docs/sql'),
+    (2,'database','recovery','database','/docs'),
+    (3,'other','database recovery','Database Recovery','/src'),
+    (4,'databases recovery','other','recovery','/docs2'),
+    (5,'rec','other','rec',NULL),
+    (6,'recovery recovery recoveryx','recoveryxx',NULL,NULL);
+
+for> phase unindexed indexed mixed
+func> fts_state prepare {phase} fts_ci_word_options "id in (1,6)" title
+
+# STANDARD defaults to OR. AND is unordered but cannot combine columns on row 2.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database recovery', title) order by id;
+id
+1
+2
+4
+6
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database recovery', title, body, operator => 'AND') order by id;
+id
+1
+3
+
+# The first token must be a whole word. Punctuation after the last token is ignored.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database rec!!!', title, body, operator => 'AND', last_as_prefix => true) order by id;
+id
+1
+3
+
+# The first "rec" keeps its BM25 score even when the final prefix has the same text.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with whole as (
+        select id, fts_score() as s from test.fts_ci_word_options where fts_match_word('rec', title)),
+    prefixed as (
+        select id, fts_score() as s from test.fts_ci_word_options where fts_match_word('rec rec', title, operator => 'AND', distance => 0, last_as_prefix => true))
+    select p.id, w.s > 0 and abs(p.s - w.s - 1) < 1e-5 as valid_score from prefixed p left join whole w on p.id = w.id order by p.id;
+id	valid_score
+5	1
+
+# The first token needs an insertion and the prefix needs a substitution.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() as s from test.fts_ci_word_options where fts_match_word('databse revov', title, body,
+    operator => 'AND', distance => 1, last_as_prefix => true) order by id;
+id	s
+1	2
+3	2
+
+# On row 6, the repeated word and its expansion count once per query in the title.
+# Only the prefix also matches the body. Every other hit has two points.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() as s from test.fts_ci_word_options where fts_match_word('recovery', title, body, distance => 1) and fts_match_word('recovery', title, body, last_as_prefix => true) order by s desc limit 1;
+id	s
+6	3
+
+# A transposition costs two edits.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select count(*) as hits from test.fts_ci_word_options where fts_match_word('reocvery', title, distance => 1);
+hits
+0
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('reocvery', title, distance => 2) order by id;
+id
+1
+4
+6
+
+# EXACT treats the whole string as one case-sensitive token, including spaces.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database recovery', label, operator => 'OR');
+id
+1
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('databse rec', label with parser exact,
+    distance => 1, last_as_prefix => true);
+id
+1
+
+# NGRAM defaults to AND, whereas explicit OR also accepts partial sets of grams.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database recovery', title with parser ngram) order by id;
+id
+1
+4
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('database recovery', title with parser ngram, operator => 'OR') order by id;
+id
+1
+2
+4
+5
+6
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('/docs', path, operator => 'AND') order by id;
+id
+1
+2
+
+# Equivalent option order must bind to the same scoring expression.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_match_word('revov', title, distance => 1, last_as_prefix => true) as s from test.fts_ci_word_options where fts_match_word('revov', title, last_as_prefix => true, distance => 1) order by id;
+id	s
+1	1
+4	1
+6	1
+
+func> fts_state check {phase} fts_ci_word_options "id in (1,6)" title
+endfor>
+func> fts_state resume
+
+# An unsupported second field invalidates the entire match.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('rec', body, title with parser ngram, distance => 1);
+{#REGEXP}^ERROR 1221 .*not supported by the NGRAM parser.*
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_word_options where fts_match_word('rec', title, path, last_as_prefix => true);
+{#REGEXP}^ERROR 1221 .*not supported by the PATH_HIERARCHY parser.*
+
+mysql> drop table test.fts_ci_word_options;
