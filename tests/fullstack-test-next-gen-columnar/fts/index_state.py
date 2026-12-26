@@ -227,8 +227,42 @@ def check_isolated_region(action):
     wait_for(f"{action} Region {region_id}", region, matches)
 
 
+def check_runtime_stats(phase):
+    # Use a phrase with two hits, one of them rewritten in the mixed pass.
+    # Neither the execution order nor the durations should affect this check.
+    plan = mysql(
+        "set session tidb_isolation_read_engines='tiflash'; "
+        "explain analyze format='row' select id, tenant, fts_score() "
+        "from test.fts_ci_score_bind where fts_match_phrase('fast rec', title, last_as_prefix => true) "
+        "order by fts_score() desc limit 2"
+    )
+    scans = [(rows, stats) for _, _, rows, _, _, stats, info, *_ in plan if "ftsIndex:" in info]
+    if len(scans) != 1 or scans[0][0] != "2":
+        sys.exit(f"Expected two hits from a single FTS scan, got {plan}")
+    stats = scans[0][1]
+    if "columnar_scan:{" not in stats or "fts:{" not in stats:
+        sys.exit(f"Missing columnar or FTS runtime statistics: {stats}")
+
+    def count(key):
+        match = re.search(r"(?:^|[ {])" + key + r":(\d+)", stats.split("fts:{", 1)[1])
+        if not match:
+            sys.exit(f"Missing {key} in {stats}")
+        return int(match.group(1))
+
+    if count("tokens") != 2 or count("candidates") != 2 or "topk:{output:2," not in stats:
+        sys.exit(f"Unexpected query or TopK counts: {stats}")
+    for key in ("segments", "expanded_terms"):
+        if (count(key) > 0) != (phase != "unindexed"):
+            sys.exit(f"Unexpected {key} for {phase}: {stats}")
+    for key in ("read_rows", "evaluated"):
+        if (count(key) > 0) != (phase != "indexed"):
+            sys.exit(f"Unexpected {key} for {phase}: {stats}")
+
+
 def main(action, *args):
-    if action == "enable":
+    if action == "runtime_stats":
+        check_runtime_stats(*args)
+    elif action == "enable":
         print(set_build(tikv(), True))
     elif action == "restore":
         set_build(tikv(), args[0] == "true")
