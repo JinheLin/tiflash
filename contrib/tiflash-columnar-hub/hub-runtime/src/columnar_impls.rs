@@ -21,8 +21,8 @@ use crate::{
     build_from_string, build_from_vec_string,
     interfaces_ffi::{
         BaseBuffView, ColumnarLateMaterializationInterfaces, ColumnarReaderErrorType,
-        ColumnarReaderPtr, ColumnarScanStats, RaftStoreProxyPtr, RawRustPtr, RawVoidPtr,
-        RustStrWithView, RustStrWithViewVec, TimestampProjection,
+        ColumnarReaderPtr, ColumnarScanStats, FTSRuntimeStats, RaftStoreProxyPtr, RawRustPtr,
+        RawVoidPtr, RustStrWithView, RustStrWithViewVec, TimestampProjection,
     },
     timestamp_projection::timestamp_projector,
     RawRustPtrType,
@@ -157,6 +157,45 @@ impl From<kvengine::table::columnar::ColumnarRuntimeStats> for ColumnarScanStats
             total_segments: stats.total_segments,
             lm_late_packs_loaded: stats.lm_late_packs_loaded,
             lm_late_rows_gathered: stats.lm_late_rows_gathered,
+        }
+    }
+}
+
+impl From<kvengine::table::fts::FtsRuntimeStats> for FTSRuntimeStats {
+    fn from(stats: kvengine::table::fts::FtsRuntimeStats) -> Self {
+        Self {
+            index_query_time_sum_ns: stats.index_query_time_sum_ns,
+            shard_count: stats.shard_count,
+            full_fallback_shard_count: stats.full_fallback_shard_count,
+            tantivy_index_count: stats.tantivy_index_count,
+            merge_mvcc_time_sum_ns: stats.merge_mvcc_time_sum_ns,
+            merge_mvcc_output_count: stats.merge_mvcc_output_count,
+            index_hit_count: stats.index_hit_count,
+            unindexed_read_count: stats.unindexed_read_count,
+            fallback_eval_count: stats.fallback_eval_count,
+            fallback_eval_time_sum_ns: stats.fallback_eval_time_sum_ns,
+            fallback_match_count: stats.fallback_match_count,
+            fts_candidate_count: stats.fts_candidate_count,
+            row_lookup_time_sum_ns: stats.row_lookup_time_sum_ns,
+            used_row_lookup: u64::from(stats.used_row_lookup),
+            shard_query_time_sum_ns: stats.shard_query_time_sum_ns,
+            full_fallback_query_time_sum_ns: stats.full_fallback_query_time_sum_ns,
+            unindexed_read_time_sum_ns: stats.unindexed_read_time_sum_ns,
+            query_token_count: stats.query_token_count,
+            row_lookup_count: stats.row_lookup_count,
+            tantivy_segment_count: stats.tantivy_segment_count,
+            expanded_term_count: stats.expanded_term_count,
+            top_k_output_count: stats.top_k_output_count,
+            tokenize_time_sum_ns: stats.tokenize_time_sum_ns,
+            bm25_stats_time_sum_ns: stats.bm25_stats_time_sum_ns,
+            score_time_sum_ns: stats.score_time_sum_ns,
+            top_k_time_sum_ns: stats.top_k_time_sum_ns,
+            tantivy_match_count: stats.tantivy_match_count,
+            index_source_visible_count: stats.index_source_visible_count,
+            index_cross_source_mvcc_input_count: stats.index_cross_source_mvcc_input_count,
+            index_cross_source_mvcc_output_count: stats.index_cross_source_mvcc_output_count,
+            index_cross_source_mvcc_time_sum_ns: stats.index_cross_source_mvcc_time_sum_ns,
+            index_prepare_time_sum_ns: stats.index_prepare_time_sum_ns,
         }
     }
 }
@@ -511,4 +550,15 @@ pub unsafe extern "C" fn ffi_columnar_scan_stats(
     mut reader: ColumnarReaderPtr,
 ) -> ColumnarScanStats {
     reader.as_mut().runtime_stats().into()
+}
+
+/// Called only for FTS scans with execution summaries enabled.
+///
+/// # Safety
+/// The reader must be live and exclusively borrowed until this call returns.
+#[no_mangle]
+pub unsafe extern "C" fn tiflash_columnar_fts_runtime_stats_v1(
+    mut reader: ColumnarReaderPtr,
+) -> FTSRuntimeStats {
+    reader.as_mut().fts_runtime_stats().into()
 }
