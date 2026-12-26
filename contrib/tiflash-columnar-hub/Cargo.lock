@@ -4696,7 +4696,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 [[package]]
 name = "ownedbytes"
 version = "0.7.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "stable_deref_trait",
 ]
@@ -6914,7 +6914,7 @@ dependencies = [
 [[package]]
 name = "tantivy"
 version = "0.22.1"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "aho-corasick",
  "arc-swap 1.9.1",
@@ -6964,7 +6964,7 @@ dependencies = [
 [[package]]
 name = "tantivy-bitpacker"
 version = "0.6.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "bitpacking",
 ]
@@ -6972,7 +6972,7 @@ dependencies = [
 [[package]]
 name = "tantivy-columnar"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "downcast-rs",
  "fastdivide",
@@ -6987,7 +6987,7 @@ dependencies = [
 [[package]]
 name = "tantivy-common"
 version = "0.7.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "async-trait",
  "byteorder",
@@ -7010,7 +7010,7 @@ dependencies = [
 [[package]]
 name = "tantivy-query-grammar"
 version = "0.22.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "nom 7.1.3",
 ]
@@ -7018,7 +7018,7 @@ dependencies = [
 [[package]]
 name = "tantivy-sstable"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "tantivy-bitpacker",
  "tantivy-common",
@@ -7029,7 +7029,7 @@ dependencies = [
 [[package]]
 name = "tantivy-stacker"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "murmurhash32",
  "rand_distr",
@@ -7039,7 +7039,7 @@ dependencies = [
 [[package]]
 name = "tantivy-tokenizer-api"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#9eabaf0b54a7d42d138929e2fbffa874bd7c5ba2"
+source = "git+https://github.com/pingcap/tantivy.git?rev=1d3a38da91428ff4b2bebdd7f92a4cd8ba531205#1d3a38da91428ff4b2bebdd7f92a4cd8ba531205"
 dependencies = [
  "serde",
 ]
