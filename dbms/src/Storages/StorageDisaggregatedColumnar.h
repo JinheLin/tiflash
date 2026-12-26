@@ -232,6 +232,7 @@ public:
 protected:
     Block readImpl() override;
     Block readImpl(FilterPtr & res_filter, bool return_filter) override;
+    void readSuffixImpl() override;
 
 public:
     struct Options

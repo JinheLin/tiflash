@@ -189,6 +189,10 @@ void ExecutorStatisticsCollector::fillExecutionSummary(
         if (!current.columnar_scan_context)
             current.columnar_scan_context = std::make_shared<ColumnarScanContext>();
         current.columnar_scan_context->merge(*iter->second);
+#if ENABLE_NEXT_GEN_COLUMNAR
+        if (iter->second->fts)
+            current.fts = iter->second->fts->snapshot();
+#endif
     }
 
     current.time_processed_ns += dag_context->compile_time_ns;
