@@ -27,7 +27,7 @@ mysql> insert into test.fts_ci_bool_score values
     (3, 'delta x x',         'charlie x x',       'a', 1),
     (4, 'alpha alpha x',     'bravo bravo x',     'a', 2),
     (5, 'alpha alpha alpha', 'bravo bravo bravo', 'b', 1),
-    (6, 'alpha x x',         'delta x x',         'a', 1);
+    (6, 'alpha x x',         'delta x x',         NULL, 1);
 
 for> phase unindexed indexed mixed
 func> fts_state prepare {phase} fts_ci_bool_score "id=2" title body
@@ -74,6 +74,14 @@ mysql> set session tidb_isolation_read_engines='tiflash';
 hits	doubled
 5	1
 
+# SQL NOT IN must exclude the NULL tenant on row 6.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and tenant not in ('b', 'c') order by id;
+id
+1
+2
+4
+
 # A single descending sort key permits index TopK. The score can be hidden.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body) order by fts_score() desc limit 1;
@@ -90,6 +98,13 @@ mysql> set session tidb_isolation_read_engines='tiflash';
     select id, fts_score() as score from test.fts_ci_bool_score where tenant='a' and fts_match_word('alpha', title) and fts_match_word('bravo', body) order by score desc limit 1;
 {#REGEXP}^id\tscore$
 {#REGEXP}^4\t[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$
+
+# Establish the complete filtered order before checking the bounded result.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where tenant='a' and fts_match_word('alpha', title) and fts_match_word('bravo', body) order by fts_score() desc;
+id
+4
+1
 
 # Category is residual. Applying LIMIT at the index would lose id 1.
 mysql> set session tidb_isolation_read_engines='tiflash';
