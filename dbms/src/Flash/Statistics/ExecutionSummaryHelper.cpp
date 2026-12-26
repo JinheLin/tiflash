@@ -47,6 +47,8 @@ void fillTiExecutionSummary(
     // joins apart by field presence instead of the value.
     if (current.joined_rows)
         execution_summary->mutable_tiflash_join_stats()->set_joined_rows(*current.joined_rows);
+    if (current.fts)
+        execution_summary->mutable_fts()->CopyFrom(*current.fts);
     if (current.columnar_scan_context)
         execution_summary->mutable_columnar_scan_context()->CopyFrom(current.columnar_scan_context->serialize());
     else

@@ -1554,6 +1554,8 @@ std::vector<RNColumnarReadTaskPtr> RNColumnarReadTask::buildColumnarReadTask(
         total_max_reader_num);
 
     auto columnar_scan_context = std::make_shared<ColumnarScanContext>();
+    if (is_fts_query && dag_context->collect_execution_summaries)
+        columnar_scan_context->fts = std::make_unique<FTSExecutionContext>();
     columnar_scan_context->regions = region_num;
     columnar_scan_context->read_tasks = total_max_reader_num;
     columnar_scan_context->physical_tables = physical_table_num;
@@ -1806,6 +1808,14 @@ void RNColumnarInputStream::initializeLateMaterialization()
             table_id);
 }
 
+void RNColumnarInputStream::readSuffixImpl()
+{
+    // LIMIT can stop before the final empty block. Flush this reader before the
+    // executor takes its snapshot. releaseReader() resets it to prevent double counting.
+    if (columnar_scan_context && columnar_scan_context->fts)
+        releaseReader();
+}
+
 void RNColumnarInputStream::releaseReader()
 {
     mergeReaderStats();
@@ -1839,6 +1849,11 @@ void RNColumnarInputStream::mergeReaderStats()
 
     const auto stats = proxy_helper->cloud_storage_engine_interfaces.fn_columnar_scan_stats(reader.value());
     scan_ctx_iter->second->merge(stats);
+#if defined(__GNUC__) || defined(__clang__)
+    const auto & fts = scan_ctx_iter->second->fts;
+    if (fts && tiflash_columnar_fts_runtime_stats_v1 != nullptr)
+        fts->merge(tiflash_columnar_fts_runtime_stats_v1(reader.value()));
+#endif
 }
 
 RNColumnarInputStream::~RNColumnarInputStream()

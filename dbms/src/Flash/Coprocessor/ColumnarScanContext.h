@@ -21,12 +21,32 @@
 #include <tipb/executor.pb.h>
 
 #include <atomic>
+#include <memory>
+#include <mutex>
 
 namespace DB
 {
+#if ENABLE_NEXT_GEN_COLUMNAR
+/// Readers finish in parallel. Only FTS scans collecting execution summaries need this accumulator.
+class FTSExecutionContext
+{
+public:
+    void merge(const FTSRuntimeStats & reader);
+    std::shared_ptr<const tipb::FTSExecutionSummary> snapshot() const;
+
+private:
+    mutable std::mutex mutex;
+    std::shared_ptr<const tipb::FTSExecutionSummary> summary;
+};
+#endif
+
 class ColumnarScanContext
 {
 public:
+#if ENABLE_NEXT_GEN_COLUMNAR
+    std::unique_ptr<FTSExecutionContext> fts;
+#endif
+
     enum class LateMaterializationDisableReason : UInt8
     {
         SettingDisabled,
