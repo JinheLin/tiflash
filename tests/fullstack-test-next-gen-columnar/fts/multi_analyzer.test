@@ -15,17 +15,18 @@
 # Combine text search with path and extension filters on the same index.
 mysql> drop table if exists test.fts_ci_files;
 mysql> create table test.fts_ci_files (
-    id int primary key, title text, body text, path varchar(128) collate utf8mb4_bin, ext varchar(8) collate utf8mb4_bin,
+    id int primary key, title text, body text, path varchar(128) collate utf8mb4_bin not null,
+    old_path varchar(128) collate utf8mb4_bin, ext varchar(8) collate utf8mb4_bin,
     fulltext index ft(title with (standard), body with (ngram(min_gram=3,max_gram=3)),
-    path with (path_hierarchy(delimiter='/')), ext with (exact)));
+    path with (path_hierarchy(delimiter='/')), old_path with (path_hierarchy(delimiter='/')), ext with (exact)));
 
 func> wait_table test fts_ci_files
 func> fts_state pause fts_ci_files
 mysql> insert into test.fts_ci_files values
-    (1,'parser','compiler','/src/parser/a.go','go'),
-    (2,'parser','compiler','/src2/b.rs','rs'),
-    (3,'parser','notes','/src/c.txt','txt'),
-    (4,'other','compiler','/src/d.go','go');
+    (1,'parser','compiler','/src/parser/a.go','/src/old.go','go'),
+    (2,'parser','compiler','/src2/b.rs','/src2/b.rs','rs'),
+    (3,'parser','notes','/src/c.txt',NULL,'txt'),
+    (4,'other','compiler','/src/d.go',NULL,'go');
 
 for> phase unindexed indexed mixed
 func> fts_state prepare {phase} fts_ci_files "id=1" title "body with parser ngram"
@@ -70,6 +71,20 @@ mysql> set session tidb_isolation_read_engines='tiflash';
     explain format='tidb_json' select id, fts_match_word('parser', title) as s from test.fts_ci_files where fts_match_word('parser', title) and body like '%mpil%';
 TiDB_JSON
 {#REGEXP}^.*ftsIndex:.*filter\([^()]*\.body\).*_FTS_SCORE.*
+
+# Negating a missing index entry would incorrectly include id 3. Only the
+# non-null path above can use the negated index filter.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    explain format='tidb_json' select id, fts_match_word('parser', title) as s from test.fts_ci_files where fts_match_word('parser', title) and old_path not like '/src2/%';
+TiDB_JSON
+{#REGEXP}^.*Selection_.*not\(like\([^()]*\.old_path,.*TableFullScan_.*ftsIndex:(?!.*filter\().*_FTS_SCORE.*residual:\[not\(like\([^()]*\.old_path,.*
+
+mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_files where fts_match_word('parser', title) and old_path not like '/src2/%';
++----+
+| id |
++----+
+| 1  |
++----+
 
 # Each filter keeps id 1 plus one indexed hit in the mixed phase.
 # Compare all three result sets to the unfiltered title scores in the same snapshot.
