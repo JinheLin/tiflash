@@ -65,6 +65,14 @@ id
 6
 7
 
+# Bind each Japanese predicate independently and score only the positive match.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() > 0 as scored from test.fts_ci_ja_lang where fts_match_word('東京', body with parser japanese) and not fts_match_word('天気予報', body) order by id;
+id	scored
+5	1
+6	1
+7	1
+
 # 京都 must not match across the 東京 / 都 token boundary.
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_ja_lang where fts_match_word('京都', body) order by id;
 id
