@@ -69,6 +69,7 @@ TEST(FTSExecutionContextTest, MergeReadersAndSerialize)
         .index_cross_source_mvcc_output_count = 30,
         .index_cross_source_mvcc_time_sum_ns = 31,
         .index_prepare_time_sum_ns = 32,
+        .fallback_score_time_sum_ns = 3,
     };
     context.merge(indexed);
     const auto first = context.snapshot();
@@ -78,6 +79,7 @@ TEST(FTSExecutionContextTest, MergeReadersAndSerialize)
         .full_fallback_shard_count = 1,
         .fts_candidate_count = 7,
         .query_token_count = indexed.query_token_count,
+        .fallback_score_time_sum_ns = 2,
     });
 
     ExecutionSummary local;
@@ -122,6 +124,7 @@ TEST(FTSExecutionContextTest, MergeReadersAndSerialize)
     ASSERT_EQ(pb.index_cross_source_mvcc_output_count(), indexed.index_cross_source_mvcc_output_count);
     ASSERT_EQ(pb.index_cross_source_mvcc_time_sum_ns(), indexed.index_cross_source_mvcc_time_sum_ns);
     ASSERT_EQ(pb.index_prepare_time_sum_ns(), indexed.index_prepare_time_sum_ns);
+    ASSERT_EQ(pb.fallback_score_time_sum_ns(), indexed.fallback_score_time_sum_ns + 2);
 }
 #endif
 

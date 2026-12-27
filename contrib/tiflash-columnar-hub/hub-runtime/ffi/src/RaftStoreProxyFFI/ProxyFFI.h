@@ -244,8 +244,9 @@ struct FTSRuntimeStats {
   uint64_t index_cross_source_mvcc_output_count;
   uint64_t index_cross_source_mvcc_time_sum_ns;
   uint64_t index_prepare_time_sum_ns;
+  uint64_t fallback_score_time_sum_ns;
 };
-static_assert(sizeof(FTSRuntimeStats) == 32 * sizeof(uint64_t));
+static_assert(sizeof(FTSRuntimeStats) == 33 * sizeof(uint64_t));
 
 // Optional, versioned separately to keep the shared proxy-helper layout stable.
 #if defined(__GNUC__) || defined(__clang__)

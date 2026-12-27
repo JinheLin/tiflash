@@ -313,8 +313,9 @@ pub mod root {
             pub index_cross_source_mvcc_output_count: u64,
             pub index_cross_source_mvcc_time_sum_ns: u64,
             pub index_prepare_time_sum_ns: u64,
+            pub fallback_score_time_sum_ns: u64,
         }
-        const _: [(); 32 * std::mem::size_of::<u64>()] =
+        const _: [(); 33 * std::mem::size_of::<u64>()] =
             [(); std::mem::size_of::<FTSRuntimeStats>()];
         #[repr(C)]
         #[derive(Debug, Default, Copy, Clone)]
@@ -1001,7 +1002,7 @@ pub mod root {
                 arg3: root::DB::RawVoidPtr,
             ) -> u32;
         }
-        pub const RAFT_STORE_PROXY_VERSION: u64 = 2268109094009252159;
+        pub const RAFT_STORE_PROXY_VERSION: u64 = 1295553225663941468;
         pub const RAFT_STORE_PROXY_MAGIC_NUMBER: u32 = 324508639;
     }
 }
