@@ -43,6 +43,21 @@ id
 2
 4
 
+# Title hits are 1, 4, 5 and body hits are 1, 2, 5. Dropping either group adds a row.
+# In mixed reads, the two matches come from different paths.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with titles as (
+        select id, fts_score() as s from test.fts_ci_bool where fts_match_word('apple', title) or fts_match_word('mango', title)),
+    bodies as (
+        select id, fts_score() as s from test.fts_ci_bool where fts_match_word('apple', body) or fts_match_word('other', body)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool where (fts_match_word('apple', title) or fts_match_word('mango', title))
+          and (fts_match_word('apple', body) or fts_match_word('other', body)))
+    select h.id, t.s > 0 and b.s > 0 and abs(h.s - t.s - b.s) < 1e-5 as valid_score from hits h left join titles t on h.id = t.id left join bodies b on h.id = b.id order by h.id;
+id	valid_score
+1	1
+5	1
+
 # Only id 3 needs NOT to match the inner disjunction.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool where fts_match_word('banana', body) and (fts_match_word('apple', body) or not fts_match_word('apple', title)) order by id;

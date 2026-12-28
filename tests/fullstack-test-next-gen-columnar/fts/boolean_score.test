@@ -17,37 +17,78 @@
 mysql> drop table if exists test.fts_ci_bool_score;
 mysql> create table test.fts_ci_bool_score (
     id int primary key, title text, body text, tenant varchar(8) collate utf8mb4_0900_bin, category int,
-    fulltext index ft(title with (standard), body with (standard), tenant with (exact)));
+    active int not null,
+    fulltext index ft(title with (standard), body with (standard), tenant with (exact), active with (exact)));
 
 func> wait_table test fts_ci_bool_score
 func> fts_state pause fts_ci_bool_score
 mysql> insert into test.fts_ci_bool_score values
-    (1, 'alpha x x',         'bravo charlie x',   'a', 1),
-    (2, 'alpha x x',         'charlie x x',       'a', 1),
-    (3, 'delta x x',         'charlie x x',       'a', 1),
-    (4, 'alpha alpha x',     'bravo bravo x',     'a', 2),
-    (5, 'alpha alpha alpha', 'bravo bravo bravo', 'b', 1),
-    (6, 'alpha x x',         'delta x x',         NULL, 1);
+    (1, 'alpha x x',         'bravo charlie x',   'a', 1, 1),
+    (2, 'alpha x x',         'charlie x x',       'a', 1, 0),
+    (3, 'delta x x',         'charlie x x',       'a', 1, 1),
+    (4, 'alpha alpha x',     'bravo bravo x',     'a', 2, 1),
+    (5, 'alpha alpha alpha', 'bravo bravo bravo', 'b', 1, 0),
+    (6, 'alpha x x',         'delta x x',         NULL, 1, 1);
 
 for> phase unindexed indexed mixed
 func> fts_state prepare {phase} fts_ci_bool_score "id=2" title body
 
-# Compare scores from the same snapshot. Row 2 matches A and C, so A contributes
-# to A AND (B OR C) but not to (A AND B) OR C. Row 3 matches only the latter.
+# A single match can still project its legacy score and use it as the TopN key.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, s > 0 and s = legacy as same_score from (
+        select id, fts_match_word('bravo', body) as legacy, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body) order by legacy desc limit 2
+    ) hits order by legacy desc;
+id	same_score
+5	1
+4	1
+
+# Keep each result set intact. Row 2 scores A in A AND (B OR C) only.
+# In (A AND B) OR (C AND NOT D), D is delta in the title and excludes row 3.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with a as (
         select id, fts_match_word('alpha', title) as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
-    lhs as (
-        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and (fts_match_word('bravo', body) or fts_match_word('charlie', body))),
-    rhs as (
-        select id, fts_score() as s from test.fts_ci_bool_score where (fts_match_word('alpha', title) and fts_match_word('bravo', body)) or fts_match_word('charlie', body))
-    select r.id, abs(l.s - r.s) < 1e-5 as same_score, abs(l.s - r.s - a.s) < 1e-5 as extra_a from rhs r left join lhs l on r.id = l.id left join a on r.id = a.id order by r.id;
-id	same_score	extra_a
-1	1	0
-2	0	1
-3	NULL	NULL
-4	1	0
-5	1	0
+    b as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body)),
+    c as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('charlie', body)),
+    hits as (
+        select 'and_or' as form, id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and (fts_match_word('bravo', body) or fts_match_word('charlie', body))
+        union all select 'or_and', id, fts_score() from test.fts_ci_bool_score where (fts_match_word('alpha', title) and fts_match_word('bravo', body)) or fts_match_word('charlie', body)
+        union all select 'or_not', id, fts_score() from test.fts_ci_bool_score where (fts_match_word('alpha', title) and fts_match_word('bravo', body))
+           or (fts_match_word('charlie', body) and not fts_match_word('delta', title)))
+    select h.form, h.id, abs(h.s - (
+        case when h.id = 1 then a.s + b.s + c.s when h.id = 2 and h.form = 'and_or' then a.s + c.s when h.id in (2, 3) then c.s else a.s + b.s end
+    )) < 1e-5 as valid_score from hits h left join a on h.id = a.id left join b on h.id = b.id left join c on h.id = c.id order by h.form, h.id;
+form	id	valid_score
+and_or	1	1
+and_or	2	1
+and_or	4	1
+and_or	5	1
+or_and	1	1
+or_and	2	1
+or_and	3	1
+or_and	4	1
+or_and	5	1
+or_not	1	1
+or_not	2	1
+or_not	4	1
+or_not	5	1
+
+# B OR D matches 1, 3, 4, 5. The exact tenant drops 5 and the residual category drops 4.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with unfiltered as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body) or fts_match_word('delta', title)),
+    hits as (
+        select 'exact' as path, id, fts_score() as s from test.fts_ci_bool_score where (fts_match_word('bravo', body) or fts_match_word('delta', title)) and tenant='a'
+        union all select 'residual', id, fts_score() from test.fts_ci_bool_score where (fts_match_word('bravo', body) or fts_match_word('delta', title)) and category=1)
+    select h.path, h.id, u.s > 0 and abs(h.s - u.s) < 1e-5 as same_score from hits h left join unfiltered u on h.id = u.id order by h.path, h.id;
+path	id	same_score
+exact	1	1
+exact	3	1
+exact	4	1
+residual	1	1
+residual	3	1
+residual	5	1
 
 # A matching B adds its score. Row 6 matches A and NOT C and keeps just A's score.
 mysql> set session tidb_isolation_read_engines='tiflash';
@@ -78,16 +119,62 @@ id	hits	same_score
 5	3	1
 6	3	1
 
-# In A AND NOT (B AND NOT C), C saves row 1 from exclusion but adds no score.
+# Simplification also applies below an AND or OR. Compare both the IDs and the scores.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, count(s) as hits, min(s) > 0 and max(s) - min(s) < 1e-5 as same_score from (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body)
+        union all select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and (fts_match_word('bravo', body) or fts_match_word('bravo', body))
+    ) matches group by id order by id;
+id	hits	same_score
+1	2	1
+4	2	1
+5	2	1
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, count(s) as hits, min(s) > 0 and max(s) - min(s) < 1e-5 as same_score from (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('charlie', body)
+        union all select id, fts_score() as s from test.fts_ci_bool_score where (fts_match_word('alpha', title) and fts_match_word('alpha', title)) or fts_match_word('charlie', body)
+        union all select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('alpha', title) or fts_match_word('charlie', body)
+    ) matches group by id order by id;
+id	hits	same_score
+1	3	1
+2	3	1
+3	3	1
+4	3	1
+5	3	1
+6	3	1
+
+# The two forms have the same hits. In A AND NOT (B AND NOT C), C saves row 1
+# from exclusion. Only the explicit A AND (NOT B OR C) scores C on rows 1 and 2.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with a as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
+    c as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('charlie', body)),
+    hits as (
+        select id, fts_score() as s, 0 as expanded from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) and not fts_match_word('charlie', body))
+        union all select id, fts_score() as s, 1 as expanded from test.fts_ci_bool_score where fts_match_word('alpha', title) and (not fts_match_word('bravo', body) or fts_match_word('charlie', body)))
+    select h.id, h.expanded, abs(h.s - a.s) < 1e-5 as only_a, abs(h.s - a.s - c.s) < 1e-5 as a_plus_c from hits h left join a on h.id = a.id left join c on h.id = c.id order by h.id, h.expanded;
+id	expanded	only_a	a_plus_c
+1	0	1	0
+1	1	0	1
+2	0	1	0
+2	1	0	1
+6	0	1	NULL
+6	1	1	NULL
+
+# Row 5 matches both parts of the exclusion. Row 2 is also inactive but misses B.
+# The non-null EXACT lookup stays under NOT and the survivors only score A.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with a as (
         select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
     hits as (
-        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) and not fts_match_word('charlie', body)))
-    select h.id, abs(h.s - a.s) < 1e-5 as same_score from hits h left join a on h.id = a.id order by h.id;
-id	same_score
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) and active=0))
+    select h.id, abs(h.s - a.s) < 1e-5 as only_a from hits h left join a on h.id = a.id order by h.id;
+id	only_a
 1	1
 2	1
+4	1
 6	1
 
 # With no text hits, the exact branch alone determines the result.
@@ -98,6 +185,14 @@ id
 2
 3
 4
+
+# An all-zero TopK must still fill the limit. Any two of the four ties are valid.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select count(distinct id) as hits, sum(id in (1,2,3,4) and s = 0) as valid from (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('absent', body) or tenant='a' order by s desc limit 2
+    ) hits;
+hits	valid
+2	2
 
 # B OR tenant='a' keeps rows 2 and 3 at zero score, even with index TopK.
 # Compare B's scores in the same snapshot and sort ties by id outside the limit.
@@ -114,6 +209,31 @@ id	zero_score	same_score
 4	0	1
 5	0	1
 
+# Row 5 matches both words but its tenant fails the B branch. It keeps only A's score.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with a as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
+    b as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) or (fts_match_word('bravo', body) and tenant='a'))
+    select h.id, abs(h.s - a.s) < 1e-5 as only_a, abs(h.s - a.s - b.s) < 1e-5 as a_plus_b from hits h left join a on h.id = a.id left join b on h.id = b.id order by h.id;
+id	only_a	a_plus_b
+1	0	1
+2	1	NULL
+4	0	1
+5	1	0
+6	1	NULL
+
+# The second sort key selects row 2 over row 3 at the zero-score boundary.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where tenant='a' or fts_match_word('bravo', body) order by fts_score() desc, id limit 4;
+id
+5
+4
+1
+2
+
 # The exact filter supplies the only positive index lookup. Neither condition scores.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id, fts_score() as score from test.fts_ci_bool_score where not fts_match_word('bravo', body) and tenant='a' order by id;
@@ -121,14 +241,36 @@ id	score
 2	0
 3	0
 
-# Row 6 qualifies only through NOT C.
 mysql> set session tidb_isolation_read_engines='tiflash';
-    select id, fts_score() = 0 as zero_score from test.fts_ci_bool_score where fts_match_word('bravo', body) or not fts_match_word('charlie', body) order by id;
+    select id, fts_score() as score from test.fts_ci_bool_score where not fts_match_word('bravo', body) or tenant='a' order by id;
+id	score
+1	0
+2	0
+3	0
+4	0
+6	0
+
+# Only row 3 matches the whole filter branch. Row 2 fails its exclusion.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() = 0 as zero_score from test.fts_ci_bool_score where fts_match_word('bravo', body) or (tenant='a' and not fts_match_word('alpha', title)) order by id;
 id	zero_score
 1	0
+3	1
 4	0
 5	0
-6	1
+
+# Row 6 qualifies only through NOT C. Even rows 4 and 5 that match both branches score just B.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with b as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body) or not fts_match_word('charlie', body) order by s desc limit 4)
+    select h.id, h.s = 0 as zero_score, abs(h.s - b.s) < 1e-5 as same_score from hits h left join b on h.id = b.id order by h.s desc;
+id	zero_score	same_score
+5	0	1
+4	0	1
+1	0	1
+6	1	NULL
 
 # SQL NOT IN must exclude the NULL tenant on row 6.
 mysql> set session tidb_isolation_read_engines='tiflash';
@@ -143,6 +285,27 @@ mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body) order by fts_score() desc limit 1;
 id
 5
+
+# TopK must fetch offset + count. A duplicate in the inner OR cannot change the ranking.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and (fts_match_word('bravo', body) or fts_match_word('bravo', body))
+    order by fts_score() desc limit 1 offset 1;
+id
+4
+
+# The handle range excludes the best hit. A premature TopK of one would return no rows.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where id < 5 and fts_match_word('alpha', title) and fts_match_word('bravo', body)
+    order by fts_score() desc limit 1;
+id
+4
+
+# Ascending order must return the lowest score.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body)
+    order by fts_score() asc limit 1;
+id
+1
 
 # The exact tenant filter discards id 5 before TopK. Use the projected alias for sorting.
 mysql> set session tidb_isolation_read_engines='tiflash';
@@ -177,6 +340,11 @@ func> fts_state check {phase} fts_ci_bool_score "id=2" title body
 endfor>
 func> fts_state resume
 
+# Unlike active, tenant can be NULL. Treating UNKNOWN as false before NOT would admit row 6.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) or tenant='a');
+{#REGEXP}^ERROR 1221 .*nullable SQL filter.*
+
 # A compound match has one total score, and a score requires a match in this query block.
 mysql> select fts_match_word('alpha', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body);
 {#REGEXP}^ERROR 1221 .*Use FTS_SCORE.*
@@ -185,6 +353,9 @@ mysql> select id from test.fts_ci_bool_score where fts_match_word('alpha', title
 {#REGEXP}^ERROR 1221 .*Use FTS_SCORE.*
 
 mysql> select fts_score() from test.fts_ci_bool_score;
+{#REGEXP}^ERROR 1221 .*FTS_SCORE.*same query block.*
+
+mysql> select fts_score() from (select id from test.fts_ci_bool_score where fts_match_word('alpha', title)) t;
 {#REGEXP}^ERROR 1221 .*FTS_SCORE.*same query block.*
 
 mysql> drop table test.fts_ci_bool_score;
