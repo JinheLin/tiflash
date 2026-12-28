@@ -18,7 +18,10 @@
 #include <Debug/MockStorage.h>
 #include <Flash/Statistics/ExecutorStatisticsCollector.h>
 #include <Interpreters/Context.h>
+#include <Interpreters/sortBlock.h>
 #include <Operators/OperatorProfileInfo.h>
+#include <Storages/DeltaMerge/DeltaMergeStore.h>
+#include <Storages/DeltaMerge/RowKeyRange.h>
 #include <Storages/DeltaMerge/ScanContext.h>
 #include <Storages/KVStore/Types.h>
 #include <Storages/MutableSupport.h>
@@ -333,6 +336,48 @@ DM::MultiStageLateMaterializationRuntimeStatsPtr getMultiStageRuntimeStats(DAGCo
     return stats;
 }
 
+void assertTopNEnhancedMultiStageRowsOverride(
+    DAGContext & dag_context,
+    UInt64 expected_table_scan_rows,
+    UInt64 min_selection_rows)
+{
+    auto table_scan_rows = dag_context.getExecutorRowsOverride("table_scan_0");
+    auto selection_rows = dag_context.getExecutorRowsOverride("selection_1");
+    ASSERT_NE(table_scan_rows, nullptr);
+    ASSERT_NE(selection_rows, nullptr);
+    ASSERT_EQ(table_scan_rows->load(), expected_table_scan_rows);
+    ASSERT_GE(selection_rows->load(), min_selection_rows);
+    ASSERT_LT(selection_rows->load(), expected_table_scan_rows);
+
+    auto stats = getMultiStageRuntimeStats(dag_context);
+    ASSERT_NE(stats, nullptr);
+    ASSERT_TRUE(stats->topn_enabled.load());
+    ASSERT_GT(stats->running_topn_input_rows.load(), 0);
+    ASSERT_EQ(selection_rows->load(), stats->final_rest_input_rows.load());
+}
+
+void assertTopNEnhancedMultiStageMatchesDisabled(
+    ExecutorsWithDMTestRunner & runner,
+    MockDAGRequestContext & context,
+    const std::shared_ptr<tipb::DAGRequest> & request,
+    const String & log_identifier,
+    UInt64 expected_table_scan_rows,
+    UInt64 min_selection_rows)
+{
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, log_identifier, /*concurrency=*/1);
+    auto expected = runner.executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeTopN;
+    DAGContext enabled_dag_context(*request, log_identifier, /*concurrency=*/1);
+    auto actual = runner.executeStreams(&enabled_dag_context);
+
+    assertColumnsEqual(expected, actual);
+    assertTopNEnhancedMultiStageRowsOverride(enabled_dag_context, expected_table_scan_rows, min_selection_rows);
+}
+
 void rewriteTableScanColumnAsCommitTS(tipb::DAGRequest * request, Int32 column_index)
 {
     auto * table_scan = findMutableTableScan(request->mutable_root_executor());
@@ -403,6 +448,46 @@ std::shared_ptr<tipb::DAGRequest> buildDAGRequestWithPushedDownFilterAndProjecti
     return request;
 }
 
+std::shared_ptr<tipb::DAGRequest> buildDAGRequestWithPushedDownFilterAndTopN(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    const ASTPtr & pushed_down_filter,
+    const ASTPtr & residual_filter,
+    MockOrderByItemVec order_by_items,
+    UInt64 limit)
+{
+    auto pushed_down_filter_request = context.scan("test_db", table_name).filter(pushed_down_filter).build(context);
+    RUNTIME_CHECK(pushed_down_filter_request->root_executor().tp() == tipb::ExecType::TypeSelection);
+    RUNTIME_CHECK(pushed_down_filter_request->root_executor().selection().conditions_size() == 1);
+    const auto & pushed_down_filter_expr = pushed_down_filter_request->root_executor().selection().conditions(0);
+
+    auto request = context.scan("test_db", table_name)
+                       .filter(residual_filter)
+                       .topN(std::move(order_by_items), static_cast<int>(limit))
+                       .build(context);
+    *findMutableTableScan(request->mutable_root_executor())->add_pushed_down_filter_conditions()
+        = pushed_down_filter_expr;
+    return request;
+}
+
+std::shared_ptr<tipb::DAGRequest> buildDAGRequestWithPushedDownFilterAndTopN(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    const ASTPtr & pushed_down_filter,
+    const ASTPtr & residual_filter,
+    const String & order_by_column,
+    bool is_desc,
+    UInt64 limit)
+{
+    return buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        table_name,
+        pushed_down_filter,
+        residual_filter,
+        MockOrderByItemVec{{order_by_column, is_desc}},
+        limit);
+}
+
 ASTPtr buildAllGreaterThanMinusOneFilter(size_t begin_col_id, size_t end_col_id)
 {
     RUNTIME_CHECK(begin_col_id < end_col_id);
@@ -441,6 +526,63 @@ void addMockMultiStageLateMaterializationTable(
         data.emplace_back(toVec<Int64>(name, values));
     }
     context.addMockDeltaMerge({"test_db", table_name}, columns, data, /*concurrency_hint=*/4);
+}
+
+void addMockMultiStageLateMaterializationTopNOrderByTable(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    const MockColumnInfo & order_by_info,
+    ColumnWithTypeAndName order_by_column)
+{
+    constexpr size_t rows = 32;
+    MockColumnInfoVec columns;
+    ColumnsWithTypeAndName data;
+
+    columns.push_back({"c0", TiDB::TP::TypeLongLong, false});
+    columns.push_back(order_by_info);
+    columns.push_back({"c1", TiDB::TP::TypeLongLong, false});
+
+    std::vector<Int64> c0_values;
+    std::vector<Int64> c1_values;
+    c0_values.reserve(rows);
+    c1_values.reserve(rows);
+    for (size_t row = 0; row < rows; ++row)
+    {
+        c0_values.push_back(static_cast<Int64>(row));
+        c1_values.push_back(static_cast<Int64>(row % 8));
+    }
+
+    data.emplace_back(toVec<Int64>("c0", c0_values));
+    data.emplace_back(std::move(order_by_column));
+    data.emplace_back(toVec<Int64>("c1", c1_values));
+
+    for (size_t col_id = 2; col_id <= 14; ++col_id)
+    {
+        const auto name = fmt::format("c{}", col_id);
+        columns.push_back({name, TiDB::TP::TypeLongLong, false});
+
+        std::vector<Int64> values;
+        values.reserve(rows);
+        for (size_t row = 0; row < rows; ++row)
+            values.push_back(static_cast<Int64>(col_id * 1000 + row));
+        data.emplace_back(toVec<Int64>(name, values));
+    }
+
+    context.addMockDeltaMerge({"test_db", table_name}, columns, data, /*concurrency_hint=*/4);
+}
+
+void addMockMultiStageLateMaterializationTopNOrderByTable(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    TiDB::TP order_by_type,
+    ColumnWithTypeAndName order_by_column)
+{
+    const auto nullable = order_by_column.type->isNullable();
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        table_name,
+        MockColumnInfo{"ord", order_by_type, nullable},
+        std::move(order_by_column));
 }
 
 void rewriteComparisonRightLiteral(
@@ -669,6 +811,439 @@ try
         << getColumnsContent(actual);
 
     assertMultiStageRowsOverride(enabled_dag_context, 16);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNAsc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "c1",
+        /*is_desc=*/false,
+        /*limit=*/2);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext selection_only_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto selection_only_actual = executeStreams(&selection_only_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, selection_only_actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(selection_only_actual);
+    assertMultiStageRowsOverride(selection_only_dag_context, 16);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeTopN;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    auto table_scan_rows = enabled_dag_context.getExecutorRowsOverride("table_scan_0");
+    auto selection_rows = enabled_dag_context.getExecutorRowsOverride("selection_1");
+    ASSERT_NE(table_scan_rows, nullptr);
+    ASSERT_NE(selection_rows, nullptr);
+    ASSERT_EQ(table_scan_rows->load(), 16);
+    ASSERT_GE(selection_rows->load(), 2);
+    ASSERT_LT(selection_rows->load(), 16);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNDesc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "c1",
+        /*is_desc=*/true,
+        /*limit=*/2);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/2);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNMultiColumnOrderBy)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        MockOrderByItemVec{{"c1", false}, {"c2", true}},
+        /*limit=*/3);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/3);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNMultipleStreams)
+try
+{
+    enablePipeline(true);
+    auto & settings = context.context->getSettingsRef();
+    settings.dt_segment_limit_rows = 1024;
+    settings.dt_segment_delta_cache_limit_rows = 1024;
+    settings.dt_segment_stable_pack_rows = 64;
+
+    // Each segment contributes one winner. All remaining rows tie at the global cutoff.
+    const String table = "multi_stage_lm_topn_streams";
+    std::vector<Int64> keys(32, 1);
+    keys[1] = keys[4] = keys[19] = 0;
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        table,
+        TiDB::TP::TypeLongLong,
+        toVec<Int64>("ord", keys));
+
+    // Each segment reader owns a heap. Increasing pipeline concurrency alone does not create more heaps.
+    const auto table_id = context.mockStorage()->getTableInfoForDeltaMerge("test_db." + table).id;
+    auto storage = std::get<0>(context.mockStorage()->prepareForRead(*context.context, table_id));
+    const auto & store = storage->getStore();
+    auto dm_context = store->newDMContext(*context.context, settings);
+    for (Int64 split_at : {2, 8})
+    {
+        const auto key = DM::RowKeyValue::fromIntHandle(split_at);
+        const auto segment
+            = store->getSegmentByStartKey(key.toRowKeyValueRef(), /*create_if_empty=*/false, /*throw_if_notfound=*/true)
+                  .first;
+        const auto [left, right] = store->segmentSplit(
+            *dm_context,
+            segment,
+            DM::DeltaMergeStore::SegmentSplitReason::ForegroundWrite,
+            key,
+            DM::DeltaMergeStore::SegmentSplitMode::Physical);
+        ASSERT_NE(left, nullptr);
+        ASSERT_NE(right, nullptr);
+    }
+
+    constexpr UInt64 topk = 5;
+    for (bool break_ties : {false, true})
+    {
+        SCOPED_TRACE(break_ties);
+        MockOrderByItemVec order_by{{"ord", false}};
+        if (break_ties)
+            order_by.emplace_back("c0", true);
+        auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+            context,
+            table,
+            lt(col("c0"), lit(Field(Int64{31}))),
+            gt(col("c1"), lit(Field(Int64{0}))),
+            std::move(order_by),
+            topk);
+
+        settings.dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+        DAGContext disabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+        auto expected = executeStreams(&disabled);
+        settings.dt_enable_multi_stage_late_materialization = MSLMModeTopN;
+        DAGContext enabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+        Block candidates(executeStreams(&enabled));
+
+        // For small limits PhysicalTopN emits a partial TopN per pipeline. Merge their candidates globally.
+        SortDescription order{{1, 1, 1}}; // ord ASC
+        if (break_ties)
+            order.emplace_back(0, -1, -1); // c0 DESC
+        sortBlock(candidates, order, topk);
+        const auto & actual = candidates.getColumnsWithTypeAndName();
+
+        // The filters leave 1, 6 and 20 rows in the three streams.
+        auto stats = getMultiStageRuntimeStats(enabled);
+        ASSERT_EQ(stats->finished_streams.load(), 3);
+        ASSERT_EQ(stats->running_topn_input_rows.load(), 27);
+        ASSERT_EQ(stats->topn_heap_size_sum.load(), 1 + 2 * topk);
+        ASSERT_GT(stats->running_topn_filtered_rows.load(), 0);
+        ASSERT_COLUMN_EQ(toVec<Int64>({0, 0, 0, 1, 1}), actual.at(1));
+        // With no tie-breaker the chosen payloads may depend on stream scheduling.
+        if (break_ties)
+            ASSERT_COLUMNS_EQ_R(expected, actual);
+        else
+            ASSERT_COLUMN_EQ(expected.at(1), actual.at(1));
+    }
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNDateTime)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    MockColumnInfoVec columns;
+    columns.push_back({"c0", TiDB::TP::TypeLongLong, false});
+    columns.push_back({"ts_col", TiDB::TP::TypeDatetime});
+    columns.push_back({"c1", TiDB::TP::TypeLongLong, false});
+    for (size_t col_id = 2; col_id <= 14; ++col_id)
+        columns.push_back({fmt::format("c{}", col_id), TiDB::TP::TypeLongLong, false});
+
+    constexpr size_t rows = 32;
+    std::vector<Int64> c0_values;
+    ColumnWithNullableMyDateTime ts_values;
+    std::vector<Int64> c1_values;
+    c0_values.reserve(rows);
+    ts_values.reserve(rows);
+    c1_values.reserve(rows);
+    for (size_t row = 0; row < rows; ++row)
+    {
+        c0_values.push_back(row);
+        ts_values.push_back(MyDateTime(2020, 1, 1, static_cast<UInt32>(row), 0, 0, 0).toPackedUInt());
+        c1_values.push_back(row % 8);
+    }
+
+    ColumnsWithTypeAndName data;
+    data.emplace_back(toVec<Int64>("c0", c0_values));
+    data.emplace_back(toNullableVec<MyDateTime>("ts_col", ts_values));
+    data.emplace_back(toVec<Int64>("c1", c1_values));
+    for (size_t col_id = 2; col_id <= 14; ++col_id)
+    {
+        std::vector<Int64> values;
+        values.reserve(rows);
+        for (size_t row = 0; row < rows; ++row)
+            values.push_back(static_cast<Int64>(col_id * 1000 + row));
+        data.emplace_back(toVec<Int64>(fmt::format("c{}", col_id), values));
+    }
+    context.addMockDeltaMerge(
+        {"test_db", "multi_stage_lm_datetime_topn"},
+        columns,
+        data,
+        /*concurrency_hint=*/4);
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm_datetime_topn",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "ts_col",
+        /*is_desc=*/false,
+        /*limit=*/2);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto expected = executeStreams(&disabled_dag_context);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeTopN;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    auto table_scan_rows = enabled_dag_context.getExecutorRowsOverride("table_scan_0");
+    auto selection_rows = enabled_dag_context.getExecutorRowsOverride("selection_1");
+    ASSERT_NE(table_scan_rows, nullptr);
+    ASSERT_NE(selection_rows, nullptr);
+    ASSERT_EQ(table_scan_rows->load(), 16);
+    ASSERT_GE(selection_rows->load(), 2);
+    ASSERT_LT(selection_rows->load(), 16);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNNullableOrderByNullOrdering)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        "multi_stage_lm_nullable_topn",
+        TiDB::TP::TypeLongLong,
+        toNullableVec<Int64>("ord", {{}, 100, {}, 90, 80, 70, 60, 50, 40, 30, 20, 10, 9,  8,  7,  6,
+                                     5,  4,   3,  2,  1,  0,  -1, -2, -3, -4, -5, -6, -7, -8, -9, -10}));
+
+    for (const auto is_desc : {false, true})
+    {
+        auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+            context,
+            "multi_stage_lm_nullable_topn",
+            lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+            gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+            "ord",
+            is_desc,
+            /*limit=*/2);
+
+        assertTopNEnhancedMultiStageMatchesDisabled(
+            *this,
+            context,
+            request,
+            dag_context_ptr->log->identifier(),
+            /*expected_table_scan_rows=*/16,
+            /*min_selection_rows=*/2);
+    }
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNFloatDesc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    std::vector<Float64> order_by_values;
+    order_by_values.reserve(32);
+    for (size_t row = 0; row < 32; ++row)
+        order_by_values.push_back(static_cast<Float64>(row) + 0.5);
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        "multi_stage_lm_float_topn",
+        TiDB::TP::TypeDouble,
+        toVec<Float64>("ord", order_by_values));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm_float_topn",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "ord",
+        /*is_desc=*/true,
+        /*limit=*/3);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/3);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNDecimalDesc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    std::vector<DecimalField<Decimal32>> order_by_values;
+    order_by_values.reserve(32);
+    for (size_t row = 0; row < 32; ++row)
+        order_by_values.emplace_back(static_cast<Int32>(row * 10), 0);
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        "multi_stage_lm_decimal_topn",
+        TiDB::TP::TypeNewDecimal,
+        toVec<Decimal32>("ord", order_by_values));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm_decimal_topn",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "ord",
+        /*is_desc=*/true,
+        /*limit=*/3);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/3);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNDateDesc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    std::vector<typename TypeTraits<MyDate>::FieldType> order_by_values;
+    order_by_values.reserve(32);
+    for (size_t row = 0; row < 32; ++row)
+        order_by_values.push_back(MyDate(2020, 1, static_cast<UInt32>(row % 28 + 1)).toPackedUInt());
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        "multi_stage_lm_date_topn",
+        TiDB::TP::TypeDate,
+        toVec<MyDate>("ord", order_by_values));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm_date_topn",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "ord",
+        /*is_desc=*/true,
+        /*limit=*/3);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/3);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationTopNDateTimeDesc)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    std::vector<std::optional<typename TypeTraits<MyDateTime>::FieldType>> order_by_values;
+    order_by_values.reserve(32);
+    for (size_t row = 0; row < 32; ++row)
+        order_by_values.push_back(MyDateTime(2020, 1, 1, static_cast<UInt32>(row % 24), 0, 0, 0).toPackedUInt());
+    addMockMultiStageLateMaterializationTopNOrderByTable(
+        context,
+        "multi_stage_lm_datetime_desc_topn",
+        TiDB::TP::TypeDatetime,
+        toNullableVec<MyDateTime>("ord", order_by_values));
+
+    auto request = buildDAGRequestWithPushedDownFilterAndTopN(
+        context,
+        "multi_stage_lm_datetime_desc_topn",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        gt(col("c1"), lit(Field(static_cast<Int64>(-1)))),
+        "ord",
+        /*is_desc=*/true,
+        /*limit=*/3);
+
+    assertTopNEnhancedMultiStageMatchesDisabled(
+        *this,
+        context,
+        request,
+        dag_context_ptr->log->identifier(),
+        /*expected_table_scan_rows=*/16,
+        /*min_selection_rows=*/3);
 }
 CATCH
 
