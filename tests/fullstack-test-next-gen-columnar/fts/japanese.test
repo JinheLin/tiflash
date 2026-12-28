@@ -67,8 +67,12 @@ id
 
 # Bind each Japanese predicate independently and score only the positive match.
 mysql> set session tidb_isolation_read_engines='tiflash';
-    select id, fts_score() > 0 as scored from test.fts_ci_ja_lang where fts_match_word('東京', body with parser japanese) and not fts_match_word('天気予報', body) order by id;
-id	scored
+    with tokyo as (
+        select id, fts_score() as s from test.fts_ci_ja_lang where fts_match_word('東京', body with parser japanese)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_ja_lang where fts_match_word('東京', body with parser japanese) and not fts_match_word('天気予報', body))
+    select h.id, t.s > 0 and abs(h.s - t.s) < 1e-5 as same_score from hits h left join tokyo t on h.id=t.id order by h.id;
+id	same_score
 5	1
 6	1
 7	1
