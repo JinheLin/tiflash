@@ -43,6 +43,13 @@ id	same_score
 5	1
 4	1
 
+# Deduplication leaves one match even when constant propagation removes the scan.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_match_word('alpha', title) as score from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('alpha', title) and false;
+    select id, fts_match_word('alpha', title) as score from test.fts_ci_bool_score where (fts_match_word('alpha', title) or fts_match_word('alpha', title)) and false;
+    select id, fts_match_word('alpha', title) as score from test.fts_ci_bool_score where fts_match_word('alpha', title) and id=1 and id=2;
+    select id, fts_match_word('alpha', title) as score from test.fts_ci_bool_score where (fts_match_word('alpha', title) or fts_match_word('alpha', title)) and id=1 and id=2;
+
 # Legacy NOT rewrites expose a positive match. Neither NULL nor the residual can leak through.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with hits as (
@@ -169,6 +176,8 @@ mysql> set session tidb_isolation_read_engines='tiflash';
         select 'a' as predicate_id, 1 as variant, id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)
         union all select 'a', 2, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('alpha', title)
         union all select 'a', 3, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('alpha', title)
+        union all select 'a', 4, id, fts_match_word('alpha', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('alpha', title)
+        union all select 'a', 5, id, fts_match_word('alpha', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('alpha', title)
         union all select 'a_and_b', 1, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body)
         union all select 'a_and_b', 2, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) and (fts_match_word('bravo', body) or fts_match_word('bravo', body))
         union all select 'a_or_c', 1, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('charlie', body)
@@ -176,11 +185,11 @@ mysql> set session tidb_isolation_read_engines='tiflash';
         union all select 'a_or_c', 3, id, fts_score() from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('alpha', title) or fts_match_word('charlie', body)
     ) matches group by predicate_id, id order by predicate_id, id;
 predicate_id	id	hits	variants	same_score
-a	1	3	3	1
-a	2	3	3	1
-a	4	3	3	1
-a	5	3	3	1
-a	6	3	3	1
+a	1	5	5	1
+a	2	5	5	1
+a	4	5	5	1
+a	5	5	5	1
+a	6	5	5	1
 a_and_b	1	2	2	1
 a_and_b	4	2	2	1
 a_and_b	5	2	2	1
@@ -399,6 +408,13 @@ func> fts_state resume
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) or tenant='a');
 {#REGEXP}^ERROR 1221 .*nullable SQL filter.*
+
+# An empty result still requires one matching term for a legacy score.
+mysql> select fts_match_word('delta', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) and id=1 and id=2;
+{#REGEXP}^ERROR 1221 .*matching 'FTS_MATCH_WORD\(\)' in WHERE.*
+
+mysql> select fts_match_word('alpha', title) from test.fts_ci_bool_score where (fts_match_word('alpha', title) or fts_match_word('delta', title)) and false;
+{#REGEXP}^ERROR 1221 .*matching 'FTS_MATCH_WORD\(\)' in WHERE.*
 
 # A compound match has one total score, and a score requires a match in this query block.
 mysql> select fts_match_word('alpha', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('bravo', body);
