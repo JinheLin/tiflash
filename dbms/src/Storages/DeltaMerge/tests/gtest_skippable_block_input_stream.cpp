@@ -282,6 +282,35 @@ PushDownExecutorPtr makeResidualFilterForMultiStageTest()
         /*column_range_*/ nullptr);
 }
 
+PushDownExecutorPtr makeResidualFilterWithTopNForMultiStageTest(UInt64 topk)
+{
+    auto filter_columns = std::make_shared<ColumnDefines>(makeMultiStageFilterColumns());
+    auto actions = std::make_shared<ExpressionActions>(toEmptyBlock(*filter_columns).getNamesAndTypes());
+    actions->add(ExpressionAction::copyColumn(MULTI_STAGE_FILTER_COL_NAME, MULTI_STAGE_FILTER_TMP_COL_NAME));
+
+    auto topn = std::make_shared<MultiStageLateMaterializationTopNDescription>();
+    topn->topk = topk;
+    topn->order_by_columns.push_back(MultiStageLateMaterializationTopNOrderByColumn{
+        .column_id = MULTI_STAGE_FILTER_COL_ID,
+        .direction = 1,
+    });
+
+    return std::make_shared<PushDownExecutor>(
+        EMPTY_RS_OPERATOR,
+        /*ann_query_info_*/ nullptr,
+#if ENABLE_CLARA
+        /*fts_query_info_*/ nullptr,
+#endif
+        actions,
+        nullptr,
+        filter_columns,
+        MULTI_STAGE_FILTER_TMP_COL_NAME,
+        nullptr,
+        nullptr,
+        /*column_range_*/ nullptr,
+        topn);
+}
+
 void ensureMultiStageTestFunctionsRegistered()
 {
     static std::once_flag once;
@@ -1074,6 +1103,218 @@ try
     ASSERT_EQ(final_rest_stream->getSkipCount(), 4);
     ASSERT_EQ(final_rest_stream->getReadWithFilterCount(), 1);
     ASSERT_EQ(final_rest_stream->getReadCount(), 0);
+}
+CATCH
+
+TEST_F(SkippableBlockInputStreamTest, MultiStageLateMaterializationTopNAdaptiveDoesNotDisableDuringWarmup)
+try
+{
+    constexpr UInt64 topk = 2;
+    constexpr size_t warmup_rows = multi_stage_late_materialization_topn_adaptive_rows_threshold;
+
+    std::vector<IColumn::Filter> stage0_filters;
+    std::vector<std::vector<UInt8>> filter_values;
+    std::vector<std::vector<Int64>> rest_values;
+    stage0_filters.emplace_back(warmup_rows, 1);
+    filter_values.emplace_back(warmup_rows, 1);
+    rest_values.emplace_back(makeRestValues(0, warmup_rows));
+
+    auto stage0_stream = std::make_shared<DeterministicStage0FilterInputStream>(std::move(stage0_filters));
+    auto stage1_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageFilterColumns(),
+        filter_values,
+        rest_values);
+    auto final_rest_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageRestColumns(),
+        filter_values,
+        rest_values);
+
+    auto bitmap_filter = std::make_shared<BitmapFilter>(warmup_rows, 1);
+    auto runtime_stats = std::make_shared<MultiStageLateMaterializationRuntimeStats>();
+    auto stream = std::make_shared<MultiStageLateMaterializationBlockInputStream>(
+        makeMultiStageColumnsToRead(),
+        stage0_stream,
+        stage1_stream,
+        final_rest_stream,
+        makeResidualFilterWithTopNForMultiStageTest(topk),
+        bitmap_filter,
+        "test",
+        runtime_stats);
+
+    ASSERT_EQ(drainMultiStageStream(stream), topk);
+    ASSERT_EQ(runtime_stats->stage0_output_rows.load(), warmup_rows);
+    ASSERT_EQ(runtime_stats->stage1_output_rows.load(), warmup_rows);
+    ASSERT_EQ(runtime_stats->topn_candidate_rows.load(), topk);
+    ASSERT_EQ(runtime_stats->topn_adaptive_disabled_streams.load(), 0);
+}
+CATCH
+
+TEST_F(SkippableBlockInputStreamTest, MultiStageLateMaterializationTopNAdaptiveDisableThreshold)
+try
+{
+    constexpr UInt64 topk = multi_stage_late_materialization_topn_max_topk;
+    constexpr size_t warmup_rows = multi_stage_late_materialization_topn_adaptive_rows_threshold;
+    // Use a multiple of ten so the observation window can land exactly on 70%.
+    constexpr size_t block_rows = 820;
+    constexpr size_t observation_rows = 10 * block_rows;
+    constexpr size_t threshold = 7 * block_rows;
+    for (size_t candidates : {threshold - 1, threshold})
+    {
+        SCOPED_TRACE(candidates);
+        std::vector<IColumn::Filter> stage0_filters;
+        std::vector<std::vector<UInt8>> filter_values;
+        std::vector<std::vector<Int64>> rest_values;
+        stage0_filters.emplace_back(warmup_rows, 1);
+        filter_values.emplace_back(warmup_rows, 255);
+        rest_values.push_back(makeRestValues(0, warmup_rows));
+
+        // Each improving block fits in the heap. No candidate is evicted in its own block.
+        for (size_t offset = 0; offset < observation_rows; offset += block_rows)
+        {
+            stage0_filters.emplace_back(block_rows, 1);
+            auto & values = filter_values.emplace_back(block_rows, 255);
+            if (offset < candidates)
+                std::fill_n(
+                    values.begin(),
+                    std::min(block_rows, candidates - offset),
+                    static_cast<UInt8>(254 - offset / block_rows));
+            rest_values.push_back(makeRestValues(warmup_rows + offset, block_rows));
+        }
+
+        auto stage0_stream = std::make_shared<DeterministicStage0FilterInputStream>(std::move(stage0_filters));
+        auto stage1_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+            makeMultiStageFilterColumns(),
+            filter_values,
+            rest_values);
+        auto final_rest_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+            makeMultiStageRestColumns(),
+            filter_values,
+            rest_values);
+
+        auto bitmap_filter = std::make_shared<BitmapFilter>(warmup_rows + observation_rows, 1);
+        auto runtime_stats = std::make_shared<MultiStageLateMaterializationRuntimeStats>();
+        auto stream = std::make_shared<MultiStageLateMaterializationBlockInputStream>(
+            makeMultiStageColumnsToRead(),
+            stage0_stream,
+            stage1_stream,
+            final_rest_stream,
+            makeResidualFilterWithTopNForMultiStageTest(topk),
+            bitmap_filter,
+            "test",
+            runtime_stats);
+
+        ASSERT_EQ(drainMultiStageStream(stream), topk + candidates);
+        ASSERT_EQ(runtime_stats->topn_adaptive_post_warmup_input_rows.load(), observation_rows);
+        ASSERT_EQ(runtime_stats->topn_adaptive_post_warmup_candidate_rows.load(), candidates);
+        ASSERT_EQ(runtime_stats->topn_adaptive_disabled_streams.load(), candidates == threshold ? 1 : 0);
+    }
+}
+CATCH
+
+TEST_F(SkippableBlockInputStreamTest, MultiStageLateMaterializationTopNAdaptiveBypassesAfterObservation)
+try
+{
+    constexpr UInt64 topk = 2048;
+    constexpr size_t warmup_rows = 8192;
+    constexpr size_t block_rows = 1024;
+    constexpr size_t observation_blocks = 8;
+    constexpr size_t observation_rows = block_rows * observation_blocks;
+    constexpr size_t total_rows = warmup_rows + observation_rows + block_rows;
+
+    std::vector<IColumn::Filter> stage0_filters;
+    std::vector<std::vector<UInt8>> filter_values;
+    std::vector<std::vector<Int64>> rest_values;
+    auto add_block = [&](size_t rows, UInt8 value) {
+        stage0_filters.emplace_back(rows, 1);
+        filter_values.emplace_back(rows, value);
+        rest_values.emplace_back(makeRestValues(0, rows));
+    };
+
+    add_block(warmup_rows, 255);
+    // Each block improves on the previous heap, so all its rows remain TopN candidates.
+    // Keep blocks smaller than K to avoid current-block evictions reducing the observed retention ratio.
+    for (size_t i = 0; i < observation_blocks; ++i)
+        add_block(block_rows, static_cast<UInt8>(254 - i));
+    // These worse rows would be rejected by TopN; after adaptive disable they must pass through.
+    add_block(block_rows, 255);
+
+    auto stage0_stream = std::make_shared<DeterministicStage0FilterInputStream>(std::move(stage0_filters));
+    auto stage1_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageFilterColumns(),
+        filter_values,
+        rest_values);
+    auto final_rest_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageRestColumns(),
+        filter_values,
+        rest_values);
+
+    auto bitmap_filter = std::make_shared<BitmapFilter>(total_rows, 1);
+    auto runtime_stats = std::make_shared<MultiStageLateMaterializationRuntimeStats>();
+    auto stream = std::make_shared<MultiStageLateMaterializationBlockInputStream>(
+        makeMultiStageColumnsToRead(),
+        stage0_stream,
+        stage1_stream,
+        final_rest_stream,
+        makeResidualFilterWithTopNForMultiStageTest(topk),
+        bitmap_filter,
+        "test",
+        runtime_stats);
+
+    ASSERT_EQ(drainMultiStageStream(stream), topk + observation_rows + block_rows);
+    ASSERT_EQ(runtime_stats->stage1_output_rows.load(), total_rows);
+    ASSERT_EQ(runtime_stats->running_topn_input_rows.load(), total_rows);
+    ASSERT_EQ(runtime_stats->running_topn_selected_rows.load(), topk + observation_rows);
+    ASSERT_EQ(runtime_stats->running_topn_bypass_rows.load(), block_rows);
+    ASSERT_EQ(runtime_stats->topn_adaptive_post_warmup_input_rows.load(), observation_rows);
+    ASSERT_EQ(runtime_stats->topn_adaptive_post_warmup_candidate_rows.load(), observation_rows);
+    ASSERT_EQ(runtime_stats->topn_adaptive_disabled_streams.load(), 1);
+}
+CATCH
+
+TEST_F(SkippableBlockInputStreamTest, MultiStageLateMaterializationTopNTieRowsDoNotExpandCandidates)
+try
+{
+    constexpr UInt64 topk = 2;
+    constexpr size_t warmup_rows = multi_stage_late_materialization_topn_adaptive_rows_threshold;
+    constexpr size_t second_block_rows = multi_stage_late_materialization_topn_adaptive_rows_threshold;
+
+    std::vector<IColumn::Filter> stage0_filters;
+    std::vector<std::vector<UInt8>> filter_values;
+    std::vector<std::vector<Int64>> rest_values;
+    stage0_filters.emplace_back(warmup_rows, 1);
+    filter_values.emplace_back(warmup_rows, 1);
+    rest_values.emplace_back(makeRestValues(0, warmup_rows));
+    stage0_filters.emplace_back(second_block_rows, 1);
+    filter_values.emplace_back(second_block_rows, 1);
+    rest_values.emplace_back(makeRestValues(100000, second_block_rows));
+
+    auto stage0_stream = std::make_shared<DeterministicStage0FilterInputStream>(std::move(stage0_filters));
+    auto stage1_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageFilterColumns(),
+        filter_values,
+        rest_values);
+    auto final_rest_stream = std::make_shared<DeterministicSkippableBlockInputStream>(
+        makeMultiStageRestColumns(),
+        filter_values,
+        rest_values);
+
+    auto bitmap_filter = std::make_shared<BitmapFilter>(warmup_rows + second_block_rows, 1);
+    auto runtime_stats = std::make_shared<MultiStageLateMaterializationRuntimeStats>();
+    auto stream = std::make_shared<MultiStageLateMaterializationBlockInputStream>(
+        makeMultiStageColumnsToRead(),
+        stage0_stream,
+        stage1_stream,
+        final_rest_stream,
+        makeResidualFilterWithTopNForMultiStageTest(topk),
+        bitmap_filter,
+        "test",
+        runtime_stats);
+
+    ASSERT_EQ(drainMultiStageStream(stream), topk);
+    ASSERT_EQ(runtime_stats->stage0_output_rows.load(), warmup_rows + second_block_rows);
+    ASSERT_EQ(runtime_stats->stage1_output_rows.load(), warmup_rows + second_block_rows);
+    ASSERT_EQ(runtime_stats->topn_candidate_rows.load(), topk);
+    ASSERT_EQ(runtime_stats->topn_adaptive_disabled_streams.load(), 0);
 }
 CATCH
 
