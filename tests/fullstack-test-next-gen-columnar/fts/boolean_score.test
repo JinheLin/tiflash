@@ -64,15 +64,31 @@ id	valid_score
 5	1
 6	1
 
-# Boolean simplification must preserve both scoring occurrences of A.
+# A, A AND A and A OR A must return the same rows and scores.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, count(s) as hits, min(s) > 0 and max(s) - min(s) < 1e-5 as same_score from (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)
+        union all select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('alpha', title)
+        union all select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) or fts_match_word('alpha', title)
+    ) matches group by id order by id;
+id	hits	same_score
+1	3	1
+2	3	1
+4	3	1
+5	3	1
+6	3	1
+
+# In A AND NOT (B AND NOT C), C saves row 1 from exclusion but adds no score.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with a as (
         select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
-    twice as (
-        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and fts_match_word('alpha', title))
-    select count(*) as hits, min(abs(t.s - 2 * a.s) < 1e-5) as doubled from twice t join a on t.id = a.id;
-hits	doubled
-5	1
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) and not fts_match_word('charlie', body)))
+    select h.id, abs(h.s - a.s) < 1e-5 as same_score from hits h left join a on h.id = a.id order by h.id;
+id	same_score
+1	1
+2	1
+6	1
 
 # SQL NOT IN must exclude the NULL tenant on row 6.
 mysql> set session tidb_isolation_read_engines='tiflash';
