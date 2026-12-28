@@ -90,6 +90,46 @@ id	same_score
 2	1
 6	1
 
+# With no text hits, the exact branch alone determines the result.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('absent', body) or tenant='a' order by id;
+id
+1
+2
+3
+4
+
+# B OR tenant='a' keeps rows 2 and 3 at zero score, even with index TopK.
+# Compare B's scores in the same snapshot and sort ties by id outside the limit.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with b as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body) or tenant='a' order by s desc limit 5)
+    select h.id, h.s = 0 as zero_score, abs(h.s - b.s) < 1e-5 as same_score from hits h left join b on h.id = b.id order by h.id;
+id	zero_score	same_score
+1	0	1
+2	1	NULL
+3	1	NULL
+4	0	1
+5	0	1
+
+# The exact filter supplies the only positive index lookup. Neither condition scores.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() as score from test.fts_ci_bool_score where not fts_match_word('bravo', body) and tenant='a' order by id;
+id	score
+2	0
+3	0
+
+# Row 6 qualifies only through NOT C.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id, fts_score() = 0 as zero_score from test.fts_ci_bool_score where fts_match_word('bravo', body) or not fts_match_word('charlie', body) order by id;
+id	zero_score
+1	0
+4	0
+5	0
+6	1
+
 # SQL NOT IN must exclude the NULL tenant on row 6.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and tenant not in ('b', 'c') order by id;
