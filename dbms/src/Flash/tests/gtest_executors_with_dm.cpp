@@ -13,7 +13,11 @@
 // limitations under the License.
 
 #include <Debug/MockStorage.h>
+#include <Flash/Statistics/ExecutorStatisticsCollector.h>
 #include <Interpreters/Context.h>
+#include <Operators/OperatorProfileInfo.h>
+#include <Storages/DeltaMerge/ScanContext.h>
+#include <Storages/StorageDeltaMerge.h>
 #include <TestUtils/ExecutorTestUtils.h>
 #include <TestUtils/InputStreamTestUtils.h>
 #include <TestUtils/mockExecutor.h>
@@ -87,6 +91,33 @@ public:
             {"test_db", "empty_table"},
             {{"col0", TiDB::TP::TypeLongLong, false}},
             {toVec<Int32>("col0", {})});
+
+        MockColumnInfoVec multi_stage_lm_columns;
+        ColumnsWithTypeAndName multi_stage_lm_data;
+        constexpr size_t multi_stage_lm_rows = 32;
+        for (size_t col_id = 0; col_id < 15; ++col_id)
+        {
+            const auto name = fmt::format("c{}", col_id);
+            multi_stage_lm_columns.push_back({name, TiDB::TP::TypeLongLong, false});
+
+            std::vector<Int64> values;
+            values.reserve(multi_stage_lm_rows);
+            for (size_t row = 0; row < multi_stage_lm_rows; ++row)
+            {
+                if (col_id == 0)
+                    values.push_back(row);
+                else if (col_id == 1)
+                    values.push_back(row % 8);
+                else
+                    values.push_back(static_cast<Int64>(col_id * 1000 + row));
+            }
+            multi_stage_lm_data.emplace_back(toVec<Int64>(name, values));
+        }
+        context.addMockDeltaMerge(
+            {"test_db", "multi_stage_lm"},
+            multi_stage_lm_columns,
+            multi_stage_lm_data,
+            /*concurrency_hint=*/4);
     }
 
     ColumnWithInt64 col_id{1, 2, 3, 4, 5, 6, 7, 8, 9};
@@ -108,6 +139,162 @@ public:
         enablePipeline(enable_pipeline);
 
 #define WRAP_FOR_DM_TEST_END }
+
+namespace
+{
+constexpr UInt64 MSLMModeDisabled = 0;
+constexpr UInt64 MSLMModeSelection = 1;
+constexpr UInt64 MSLMModeTopN = 2;
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationSettingKeepsUInt64Mode)
+try
+{
+    Settings settings;
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), MSLMModeTopN);
+
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), MSLMModeDisabled);
+
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), MSLMModeSelection);
+
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeTopN;
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), MSLMModeTopN);
+
+    settings.dt_enable_multi_stage_late_materialization = 999;
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), 999);
+
+    settings.set("dt_enable_multi_stage_late_materialization", Field(static_cast<UInt64>(3)));
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), 3);
+
+    settings.set("dt_enable_multi_stage_late_materialization", String("999"));
+    ASSERT_EQ(settings.dt_enable_multi_stage_late_materialization.get(), 999);
+}
+CATCH
+
+tipb::TableScan * findMutableTableScan(tipb::Executor * executor)
+{
+    switch (executor->tp())
+    {
+    case tipb::ExecType::TypeTopN:
+        return findMutableTableScan(executor->mutable_topn()->mutable_child());
+    case tipb::ExecType::TypeTableScan:
+        return executor->mutable_tbl_scan();
+    case tipb::ExecType::TypeSelection:
+        return findMutableTableScan(executor->mutable_selection()->mutable_child());
+    case tipb::ExecType::TypeProjection:
+        return findMutableTableScan(executor->mutable_projection()->mutable_child());
+    default:
+        RUNTIME_CHECK_MSG(false, "Unexpected executor type {}", tipb::ExecType_Name(executor->tp()));
+    }
+}
+
+void assertColumnsEqual(const ColumnsWithTypeAndName & expected, const ColumnsWithTypeAndName & actual)
+{
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+}
+
+DM::MultiStageLateMaterializationRuntimeStatsPtr getMultiStageRuntimeStats(DAGContext & dag_context)
+{
+    DM::MultiStageLateMaterializationRuntimeStatsPtr stats;
+    for (const auto & scan_context_entry : dag_context.scan_context_map)
+    {
+        const auto & scan_context = scan_context_entry.second;
+        if (scan_context == nullptr || scan_context->multi_stage_late_materialization_runtime_stats == nullptr)
+            continue;
+        RUNTIME_CHECK_MSG(stats == nullptr, "Found multiple table scan contexts with multi-stage runtime stats");
+        stats = scan_context->multi_stage_late_materialization_runtime_stats;
+    }
+    RUNTIME_CHECK_MSG(stats != nullptr, "Cannot find table scan context with multi-stage runtime stats");
+    return stats;
+}
+
+UInt64 getExecutionSummaryRows(const tipb::SelectResponse & response, const String & executor_id)
+{
+    for (const auto & summary : response.execution_summaries())
+    {
+        if (summary.executor_id() == executor_id)
+            return summary.num_produced_rows();
+    }
+    RUNTIME_CHECK_MSG(false, "Execution summary for {} not found", executor_id);
+    return 0;
+}
+
+std::shared_ptr<tipb::DAGRequest> buildDAGRequestWithPushedDownFilter(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    const ASTPtr & pushed_down_filter,
+    const ASTPtr & residual_filter)
+{
+    auto pushed_down_filter_request = context.scan("test_db", table_name).filter(pushed_down_filter).build(context);
+    RUNTIME_CHECK(pushed_down_filter_request->root_executor().tp() == tipb::ExecType::TypeSelection);
+    RUNTIME_CHECK(pushed_down_filter_request->root_executor().selection().conditions_size() == 1);
+    const auto & pushed_down_filter_expr = pushed_down_filter_request->root_executor().selection().conditions(0);
+
+    auto request = context.scan("test_db", table_name).filter(residual_filter).build(context);
+    *findMutableTableScan(request->mutable_root_executor())->add_pushed_down_filter_conditions()
+        = pushed_down_filter_expr;
+    return request;
+}
+
+ASTPtr buildAllGreaterThanMinusOneFilter(size_t begin_col_id, size_t end_col_id)
+{
+    RUNTIME_CHECK(begin_col_id < end_col_id);
+    ASTPtr filter = gt(col(fmt::format("c{}", begin_col_id)), lit(Field(static_cast<Int64>(-1))));
+    for (size_t col_id = begin_col_id + 1; col_id < end_col_id; ++col_id)
+        filter = And(filter, gt(col(fmt::format("c{}", col_id)), lit(Field(static_cast<Int64>(-1)))));
+    return filter;
+}
+
+void addMockMultiStageLateMaterializationTable(
+    MockDAGRequestContext & context,
+    const String & table_name,
+    size_t column_count)
+{
+    RUNTIME_CHECK(column_count > 1);
+
+    MockColumnInfoVec columns;
+    ColumnsWithTypeAndName data;
+    constexpr size_t rows = 32;
+    for (size_t col_id = 0; col_id < column_count; ++col_id)
+    {
+        const auto name = fmt::format("c{}", col_id);
+        columns.push_back({name, TiDB::TP::TypeLongLong, false});
+
+        std::vector<Int64> values;
+        values.reserve(rows);
+        for (size_t row = 0; row < rows; ++row)
+        {
+            if (col_id == 0)
+                values.push_back(row);
+            else if (col_id == 1)
+                values.push_back(row % 8);
+            else
+                values.push_back(static_cast<Int64>(col_id * 1000 + row));
+        }
+        data.emplace_back(toVec<Int64>(name, values));
+    }
+    context.addMockDeltaMerge({"test_db", table_name}, columns, data, /*concurrency_hint=*/4);
+}
+
+void assertMultiStageRowsOverride(DAGContext & dag_context, UInt64 expected_selection_rows)
+{
+    auto table_scan_rows = dag_context.getExecutorRowsOverride("table_scan_0");
+    auto selection_rows = dag_context.getExecutorRowsOverride("selection_1");
+    ASSERT_NE(table_scan_rows, nullptr);
+    ASSERT_NE(selection_rows, nullptr);
+    ASSERT_EQ(selection_rows->load(), expected_selection_rows);
+    ASSERT_GE(table_scan_rows->load(), selection_rows->load());
+
+    auto stats = getMultiStageRuntimeStats(dag_context);
+    ASSERT_NE(stats, nullptr);
+    ASSERT_EQ(selection_rows->load(), stats->final_rest_input_rows.load());
+}
+
+} // namespace
 
 TEST_F(ExecutorsWithDMTestRunner, Basic)
 try
@@ -173,6 +360,338 @@ try
              {toNullableVec<String>("col1", {"col1-0", "col1-1", "col1-2", {}})}});
     }
     WRAP_FOR_DM_TEST_END
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationStrongResidualFilter)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        eq(makeASTFunction("bitand", col("c1"), lit(Field(static_cast<Int64>(3)))), lit(Field(static_cast<Int64>(0)))));
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    assertMultiStageRowsOverride(enabled_dag_context, 4);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationStableResidualFilter)
+try
+{
+    enablePipeline(true);
+    auto & settings = context.context->getSettingsRef();
+    settings.dt_enable_rough_set_filter = true;
+    const auto table_id = context.mockStorage()->getTableInfoForDeltaMerge("test_db.multi_stage_lm").id;
+    auto storage = std::get<0>(context.mockStorage()->prepareForRead(*context.context, table_id));
+    storage->flushCache(*context.context);
+    storage->mergeDelta(*context.context);
+
+    // First confirm that these packs can be classified as All using min/max.
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    auto all_request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(32)))),
+        lt(col("c1"), lit(Field(static_cast<Int64>(8)))));
+    DAGContext all(*all_request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    executeStreams(&all);
+    assertMultiStageRowsOverride(all, 32);
+    ASSERT_GT(all.scan_context_map.at("table_scan_0")->rs_pack_filter_all.load(), 0);
+
+    // The same packs still satisfy c0 < 32, but min/max cannot decide the bitwise residual.
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(32)))),
+        eq(makeASTFunction("bitand", col("c1"), lit(Field(static_cast<Int64>(3)))), lit(Field(static_cast<Int64>(0)))));
+
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto expected = executeStreams(&disabled);
+    settings.dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+    auto actual = executeStreams(&enabled);
+    assertColumnsEqual(expected, actual);
+    assertMultiStageRowsOverride(enabled, 8);
+    const auto & scan = enabled.scan_context_map.at("table_scan_0");
+    ASSERT_EQ(scan->mslm_candidate_read.dmfile_scanned_rows.load(), 32);
+    ASSERT_GT(scan->rs_pack_filter_some.load(), 0);
+    ASSERT_EQ(scan->rs_pack_filter_all.load(), 0);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationWeakResidualFilter)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        eq(makeASTFunction("bitand", col("c1"), lit(Field(static_cast<Int64>(8)))), lit(Field(static_cast<Int64>(0)))));
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    assertMultiStageRowsOverride(enabled_dag_context, 16);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationEnabledAtRestColumnThreshold)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        buildAllGreaterThanMinusOneFilter(/*begin_col_id=*/1, /*end_col_id=*/6));
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    assertMultiStageRowsOverride(enabled_dag_context, 16);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationDisabledForFastScanOrGeneratedColumn)
+try
+{
+    enablePipeline(true);
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        lt(col("c1"), lit(Field(static_cast<Int64>(4)))));
+
+    auto check_fallback = [&] {
+        auto & settings = context.context->getSettingsRef();
+        settings.dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+        DAGContext disabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+        auto expected = executeStreams(&disabled);
+        settings.dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+        DAGContext enabled(*request, dag_context_ptr->log->identifier(), /*concurrency=*/1);
+        assertColumnsEqual(expected, executeStreams(&enabled));
+        ASSERT_EQ(enabled.getExecutorRowsOverride("table_scan_0"), nullptr);
+        ASSERT_EQ(enabled.getExecutorRowsOverride("selection_1"), nullptr);
+    };
+
+    auto * table_scan = findMutableTableScan(request->mutable_root_executor());
+    table_scan->set_is_fast_scan(true);
+    check_fallback();
+
+    table_scan->set_is_fast_scan(false);
+    auto * column = table_scan->mutable_columns(table_scan->columns_size() - 1);
+    column->set_flag(column->flag() | TiDB::ColumnFlagGeneratedColumn);
+    check_fallback();
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationDisabledWhenRestColumnsBelowThreshold)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    addMockMultiStageLateMaterializationTable(context, "multi_stage_lm_rest_below_threshold", /*column_count=*/10);
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm_rest_below_threshold",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        lt(col("c1"), lit(Field(static_cast<Int64>(4)))));
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationDisabledWhenRestColumnsRatioBelowThreshold)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    addMockMultiStageLateMaterializationTable(
+        context,
+        "multi_stage_lm_rest_ratio_below_threshold",
+        /*column_count=*/21);
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm_rest_ratio_below_threshold",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        buildAllGreaterThanMinusOneFilter(/*begin_col_id=*/1, /*end_col_id=*/9));
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(disabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationDisabledWhenStage0CoversAllColumns)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    ASTPtr stage0_filter = gt(col("c0"), lit(Field(static_cast<Int64>(-1))));
+    for (size_t col_id = 1; col_id < 15; ++col_id)
+    {
+        stage0_filter = And(stage0_filter, gt(col(fmt::format("c{}", col_id)), lit(Field(static_cast<Int64>(-1)))));
+    }
+
+    auto pushed_down_filter_request = context.scan("test_db", "multi_stage_lm").filter(stage0_filter).build(context);
+    RUNTIME_CHECK(pushed_down_filter_request->root_executor().tp() == tipb::ExecType::TypeSelection);
+
+    auto request = context.scan("test_db", "multi_stage_lm")
+                       .filter(lt(col("c1"), lit(Field(static_cast<Int64>(4)))))
+                       .build(context);
+    auto * table_scan = findMutableTableScan(request->mutable_root_executor());
+    for (const auto & condition : pushed_down_filter_request->root_executor().selection().conditions())
+        *table_scan->add_pushed_down_filter_conditions() = condition;
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeDisabled;
+    DAGContext disabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto expected = executeStreams(&disabled_dag_context);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext enabled_dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    auto actual = executeStreams(&enabled_dag_context);
+
+    ASSERT_TRUE(columnsEqual(expected, actual, /*_restrict=*/false))
+        << "\n  expect_block: \n"
+        << getColumnsContent(expected) << "\n actual_block: \n"
+        << getColumnsContent(actual);
+
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("table_scan_0"), nullptr);
+    ASSERT_EQ(enabled_dag_context.getExecutorRowsOverride("selection_1"), nullptr);
+}
+CATCH
+
+TEST_F(ExecutorsWithDMTestRunner, MultiStageLateMaterializationRowsOverrideMergesRemoteProfileRows)
+try
+{
+    enablePipeline(true);
+    context.context->setSetting("max_block_size", Field(static_cast<UInt64>(64)));
+
+    auto request = buildDAGRequestWithPushedDownFilter(
+        context,
+        "multi_stage_lm",
+        lt(col("c0"), lit(Field(static_cast<Int64>(16)))),
+        eq(makeASTFunction("bitand", col("c1"), lit(Field(static_cast<Int64>(3)))), lit(Field(static_cast<Int64>(0)))));
+    request->set_collect_execution_summaries(true);
+
+    context.context->getSettingsRef().dt_enable_multi_stage_late_materialization = MSLMModeSelection;
+    DAGContext dag_context(*request, dag_context_ptr->log->identifier(), /*concurrency=*/4);
+    executeStreams(&dag_context);
+
+    auto table_scan_rows = dag_context.getExecutorRowsOverride("table_scan_0");
+    auto selection_rows = dag_context.getExecutorRowsOverride("selection_1");
+    ASSERT_NE(table_scan_rows, nullptr);
+    ASSERT_NE(selection_rows, nullptr);
+    ASSERT_EQ(table_scan_rows->load(), 16);
+    ASSERT_EQ(selection_rows->load(), 4);
+
+    OperatorProfileInfos remote_table_scan_profiles;
+    auto remote_table_scan_profile = std::make_shared<OperatorProfileInfo>();
+    remote_table_scan_profiles.push_back(remote_table_scan_profile);
+    dag_context.addProfileInfosToExecutorRowsOverride("table_scan_0", remote_table_scan_profiles);
+    dag_context.addOperatorProfileInfos(
+        "table_scan_0",
+        OperatorProfileInfos(remote_table_scan_profiles),
+        /*is_append=*/true);
+
+    OperatorProfileInfos remote_selection_profiles;
+    auto remote_selection_profile = std::make_shared<OperatorProfileInfo>();
+    remote_selection_profiles.push_back(remote_selection_profile);
+    dag_context.addProfileInfosToExecutorRowsOverride("selection_1", remote_selection_profiles);
+    dag_context.addOperatorProfileInfos(
+        "selection_1",
+        OperatorProfileInfos(remote_selection_profiles),
+        /*is_append=*/true);
+
+    remote_table_scan_profile->rows = 6;
+    remote_selection_profile->rows = 6;
+
+    ExecutorStatisticsCollector statistics_collector(dag_context_ptr->log->identifier(), true);
+    statistics_collector.initialize(&dag_context);
+    statistics_collector.setLocalRUConsumption(
+        RUConsumption{.cpu_ru = 0.0, .cpu_time_ns = 0, .read_ru = 0.0, .read_bytes = 0});
+    auto response = statistics_collector.genExecutionSummaryResponse();
+    ASSERT_EQ(getExecutionSummaryRows(response, "table_scan_0"), 22);
+    ASSERT_EQ(getExecutionSummaryRows(response, "selection_1"), 10);
 }
 CATCH
 
