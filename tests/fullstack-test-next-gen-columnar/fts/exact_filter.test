@@ -151,6 +151,18 @@ mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America
 | 9  | 1          | 30           |
 +----+------------+--------------+
 
+# After SQL pushes NOT through the comparison, both rows at 01:30 must agree.
+mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America/Los_Angeles';
+    select id from test.fts_ci_exact where fts_match_word('autumn', body) and not (ts<>'2024-11-03 01:30:00') order by id;
+id
+8
+9
+
+mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America/Los_Angeles';
+    select id from test.fts_ci_exact where fts_match_word('autumn', body) and not (ts='2024-11-03 01:30:00') order by id;
+id
+11
+
 mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='+00:00';
     select id from test.fts_ci_exact where fts_match_word('autumn', body) and ts='2024-11-03 09:30:00';
 id

@@ -78,6 +78,39 @@ id	zero_score
 4	0
 5	0
 
+# A positive match outside NOT must still allow the inner comparison to become an exact lookup.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('delta', title) or not (not fts_match_word('bravo', body) or active<>1) order by id;
+id
+1
+3
+4
+
+# Both D OR NOT (NOT B OR active<>1) and its expansion score B on rows 1 and 4, D on row 3.
+# The other two searches score only D. Row 6 qualifies through active but its tenant is NULL.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with b as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('bravo', body)),
+    d as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('delta', title)),
+    hits as (
+        select 'active' as form, id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('delta', title) or not (fts_match_word('bravo', body) or active<>1)
+        union all select 'expanded', id, fts_score() from test.fts_ci_bool_score where fts_match_word('delta', title) or (fts_match_word('bravo', body) and active=1)
+        union all select 'nested', id, fts_score() from test.fts_ci_bool_score where fts_match_word('delta', title) or not (not fts_match_word('bravo', body) or active<>1)
+        union all select 'tenant', id, fts_score() from test.fts_ci_bool_score where fts_match_word('delta', title) or not (fts_match_word('bravo', body) or tenant<>'a'))
+    select h.form, h.id, h.s = 0 as zero_score, abs(h.s - coalesce(d.s, b.s)) < 1e-5 as same_score from hits h left join d on h.id=d.id left join b on h.id=b.id order by h.form, h.id;
+form	id	zero_score	same_score
+active	3	0	1
+active	6	1	NULL
+expanded	1	0	1
+expanded	3	0	1
+expanded	4	0	1
+nested	1	0	1
+nested	3	0	1
+nested	4	0	1
+tenant	2	1	NULL
+tenant	3	0	1
+
 # A double negative also supports a legacy projection as the TopN key.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from (
@@ -200,8 +233,8 @@ a_or_c	4	3	3	1
 a_or_c	5	3	3	1
 a_or_c	6	3	3	1
 
-# The two forms have the same hits. In A AND NOT (B AND NOT C), C saves row 1
-# from exclusion. Only the explicit A AND (NOT B OR C) scores C on rows 1 and 2.
+# SQL rewrites A AND NOT (B AND NOT C) to A AND (NOT B OR C).
+# Both forms score A + C on rows 1 and 2, and A alone on row 6.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with a as (
         select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
@@ -212,15 +245,15 @@ mysql> set session tidb_isolation_read_engines='tiflash';
         union all select id, fts_score() as s, 1 as expanded from test.fts_ci_bool_score where fts_match_word('alpha', title) and (not fts_match_word('bravo', body) or fts_match_word('charlie', body)))
     select h.id, h.expanded, abs(h.s - a.s) < 1e-5 as only_a, abs(h.s - a.s - c.s) < 1e-5 as a_plus_c from hits h left join a on h.id = a.id left join c on h.id = c.id order by h.id, h.expanded;
 id	expanded	only_a	a_plus_c
-1	0	1	0
+1	0	0	1
 1	1	0	1
-2	0	1	0
+2	0	0	1
 2	1	0	1
 6	0	1	NULL
 6	1	1	NULL
 
 # Row 5 matches both parts of the exclusion. Row 2 is also inactive but misses B.
-# The non-null EXACT lookup stays under NOT and the survivors only score A.
+# The non-null active<>0 comparison filters rows without adding a score.
 mysql> set session tidb_isolation_read_engines='tiflash';
     with a as (
         select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
@@ -232,6 +265,20 @@ id	only_a
 2	1
 4	1
 6	1
+
+# NOT (B OR tenant='a') becomes NOT B AND tenant<>'a'. Of the two non-B hits,
+# row 6 has a NULL tenant and row 2 qualifies only when the excluded tenant is 'b'.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) or tenant='a');
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with a as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title)),
+    hits as (
+        select id, fts_score() as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) or tenant='b'))
+    select h.id, abs(h.s - a.s) < 1e-5 as only_a from hits h left join a on h.id = a.id order by h.id;
+id	only_a
+2	1
 
 # With no text hits, the exact branch alone determines the result.
 mysql> set session tidb_isolation_read_engines='tiflash';
@@ -404,10 +451,22 @@ func> fts_state check {phase} fts_ci_bool_score "id in (2,5)" title body
 endfor>
 func> fts_state resume
 
-# Unlike active, tenant can be NULL. Treating UNKNOWN as false before NOT would admit row 6.
+# NOT B OR tenant<>'a' cannot leave the nullable comparison as a separate filter.
 mysql> set session tidb_isolation_read_engines='tiflash';
-    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) or tenant='a');
+    select id from test.fts_ci_bool_score where fts_match_word('alpha', title) and not (fts_match_word('bravo', body) and tenant='a');
 {#REGEXP}^ERROR 1221 .*nullable SQL filter.*
+
+# A legacy score survives merged projections, CTE inlining and a correlated SELECT item on empty input.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select s from (select fts_match_word('alpha', title) as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and false) d;
+    select fts_match_word('alpha', title with parser standard) from test.fts_ci_bool_score where fts_match_word('alpha', title) and false;
+    with d as (select fts_match_word('alpha', title) as s from test.fts_ci_bool_score where fts_match_word('alpha', title) and null) select s from d;
+    select fts_match_word('alpha', title), (select t.id) from test.fts_ci_bool_score t where fts_match_word('alpha', title) and false;
+    select s from (select fts_match_word('alpha', title) as s from test.fts_ci_bool_score where (fts_match_word('alpha', title) or fts_match_word('alpha', title)) and id=1 and id=2) d;
+
+# The outer projection cannot borrow the inner match.
+mysql> select fts_match_word('alpha', title) from (select title from test.fts_ci_bool_score where fts_match_word('alpha', title) and false) d;
+{#REGEXP}^ERROR 1221 .*matching 'FTS_MATCH_WORD\(\)' in WHERE.*
 
 # An empty result still requires one matching term for a legacy score.
 mysql> select fts_match_word('delta', title) from test.fts_ci_bool_score where fts_match_word('alpha', title) and id=1 and id=2;
