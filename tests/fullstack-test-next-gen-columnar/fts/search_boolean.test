@@ -46,12 +46,23 @@ id
 3
 6
 
-# Two independent top-level matches require separate search branches.
-for> field body title
+# One scan must enforce both matches. Row 6 has beta only in the title.
 mysql> set session tidb_isolation_read_engines='tiflash';
-    select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',{field});
-{#REGEXP}^ERROR 1221 .*
-endfor>
+    explain format='tidb_json' select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',title);
+TiDB_JSON
+{#REGEXP}^(?!.*(?:ftsIndex|textSearch):.*(?:ftsIndex|textSearch):).*mpp\[tiflash\].*(?:ftsIndex|textSearch):.*\bAND\b.*
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',body);
+    select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',title) order by id;
+    select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',title) and not fts_match_word('beta',body);
+id
+1
+id
+1
+6
+id
+6
 
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_terms where fts_match_word('alpha',body) intersect select id from test.fts_ci_terms where fts_match_word('beta',title) order by id;
@@ -67,11 +78,15 @@ id
 # row 4. Negating beta in the first branch swaps row 1 for row 2.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_terms where fts_match_word('alpha',body) and fts_match_word('beta',body) or fts_match_word('delta',body) order by id;
+    select id from test.fts_ci_terms where fts_match_word('alpha',body) and (fts_match_word('beta',body) or fts_match_word('delta',body)) order by id;
     select id from test.fts_ci_terms where (fts_match_word('alpha',body) and fts_match_word('delta',body)) or (fts_match_word('alpha',body) and fts_match_word('beta',body)) order by id;
     select id from test.fts_ci_terms where (fts_match_word('alpha',body) and not fts_match_word('beta',body)) or fts_match_word('delta',body) order by id;
 id
 1
 4
+6
+id
+1
 6
 id
 1

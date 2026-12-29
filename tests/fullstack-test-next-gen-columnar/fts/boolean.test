@@ -25,7 +25,52 @@ mysql> insert into test.fts_ci_bool values
 for> phase unindexed indexed mixed
 func> fts_state prepare {phase} fts_ci_bool "id=5" title
 
-# Keep the conjunction inside OR so the optimizer sees a single full-text expression.
+# The same word in the body excludes id 1 but not id 4.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where fts_match_word('apple', title) and not fts_match_word('apple', body);
+id
+4
+
+# Dropping the title group adds id 2 and dropping the body group adds id 4.
+# In the mixed phase, id 1 is indexed and id 5 is not.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where (fts_match_word('apple', title) or fts_match_word('mango', title))
+        and (fts_match_word('apple', body) or fts_match_word('other', body)) order by id;
+id
+1
+5
+
+# Only id 3 needs the negated branch of the inner OR.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where fts_match_word('banana', body)
+        and (fts_match_word('apple', body) or not fts_match_word('apple', title)) order by id;
+id
+1
+3
+
+# Projecting either match must give its single-field score for the same document.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with baseline as (
+        select 'title' as src, id, fts_match_word('apple', title) as s from test.fts_ci_bool where fts_match_word('apple', title)
+        union all select 'body', id, fts_match_word('apple', body) from test.fts_ci_bool where fts_match_word('apple', body)),
+    hits as (
+        select 'title' as src, id, fts_match_word('apple', title) as s from test.fts_ci_bool where fts_match_word('apple', title) and fts_match_word('apple', body)
+        union all select 'body', id, fts_match_word('apple', body) from test.fts_ci_bool where fts_match_word('apple', title) and fts_match_word('apple', body))
+    select h.src, h.id, b.s > 0 and abs(h.s - b.s) < 1e-6 as same_score from hits h left join baseline b on h.id = b.id and h.src = b.src order by h.src;
+src	id	same_score
+body	1	1
+title	1	1
+
+# The shorter body ranks first. The residual category filter must remove it before LIMIT.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where fts_match_word('apple', title) and fts_match_word('banana', body)
+        order by fts_match_word('banana', body) desc limit 1;
+    select id from test.fts_ci_bool where category=1 and fts_match_word('apple', title) and fts_match_word('banana', body)
+        order by fts_match_word('banana', body) desc limit 1;
+id
+4
+id
+1
 
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_bool where (fts_match_word('apple', body) and fts_match_word('banana', body)) or fts_match_word('mango', title);
 +----+
@@ -60,5 +105,15 @@ id
 func> fts_state check {phase} fts_ci_bool "id=5" title
 endfor>
 func> fts_state resume
+
+# No positive match can drive this search.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where not fts_match_word('apple', title) and not fts_match_word('banana', body);
+{#REGEXP}^ERROR 1221 .*pure-negative FTS match expression.*
+
+# The non-indexed OR branch cannot be applied as a separate filter.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where fts_match_word('banana', body) and (fts_match_word('apple', title) or category=2);
+{#REGEXP}^ERROR 1221 .*matching current TiFlash full-text index path.*
 
 mysql> drop table test.fts_ci_bool;
