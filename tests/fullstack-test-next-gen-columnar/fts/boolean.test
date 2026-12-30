@@ -23,11 +23,18 @@ mysql> insert into test.fts_ci_bool values
     (3,'pear','banana',2,'abcd--wxyz'), (4,'apple','banana',3,'other'), (5,'mango','other',1,NULL);
 
 for> phase unindexed indexed mixed
-func> fts_state prepare {phase} fts_ci_bool "id=5" title
+func> fts_state prepare {phase} fts_ci_bool "id in (4,5)" title
 
 # The same word in the body excludes id 1 but not id 4.
 mysql> set session tidb_isolation_read_engines='tiflash';
     select id from test.fts_ci_bool where fts_match_word('apple', title) and not fts_match_word('apple', body);
+id
+4
+
+# The leading NOT excludes ids 1 and 3 from the banana hits. The positive match excludes id 5.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_bool where not (fts_match_word('apple', body) or fts_match_word('pear', title))
+        and fts_match_word('banana', body);
 id
 4
 
@@ -72,6 +79,17 @@ id
 id
 1
 
+# Fetch both hits before applying OFFSET. In mixed reads, unindexed id 4 ranks ahead of indexed id 1.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    explain format='tidb_json' select id from test.fts_ci_bool where fts_match_word('apple', title) and fts_match_word('banana', body)
+        order by fts_match_word('banana', body) desc limit 1 offset 1;
+    select id from test.fts_ci_bool where fts_match_word('apple', title) and fts_match_word('banana', body)
+        order by fts_match_word('banana', body) desc limit 1 offset 1;
+TiDB_JSON
+{#REGEXP}^.*ftsIndex:top2\b.*_FTS_SCORE.*
+id
+1
+
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_bool where (fts_match_word('apple', body) and fts_match_word('banana', body)) or fts_match_word('mango', title);
 +----+
 | id |
@@ -102,7 +120,7 @@ mysql> set session tidb_isolation_read_engines='tiflash';
 id
 1
 
-func> fts_state check {phase} fts_ci_bool "id=5" title
+func> fts_state check {phase} fts_ci_bool "id in (4,5)" title
 endfor>
 func> fts_state resume
 

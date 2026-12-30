@@ -52,6 +52,33 @@ id
 1
 bound
 0
+
+# Each field has a hit, but no document matches both yet.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select count(*) as hits from test.fts_ci_binding where fts_match_word('needle',body) and fts_match_word('needle',title);
+hits
+0
+
+# Only ft_combo covers both predicates, regardless of which field comes first.
+mysql> insert into test.fts_ci_binding values (3,'needle','needle');
+mysql> set session tidb_isolation_read_engines='tiflash';
+    explain format='tidb_json' select id from test.fts_ci_binding where fts_match_word('needle',body) and fts_match_word('needle',title);
+    select id from test.fts_ci_binding where fts_match_word('needle',body) and fts_match_word('needle',title);
+    explain format='tidb_json' select id from test.fts_ci_binding where fts_match_word('needle',title) and fts_match_word('needle',body);
+    select id from test.fts_ci_binding where fts_match_word('needle',title) and fts_match_word('needle',body);
+TiDB_JSON
+{#REGEXP}^.*index:ft_combo\b.*ftsIndex:.*\bAND\b.*
+id
+3
+TiDB_JSON
+{#REGEXP}^.*index:ft_combo\b.*ftsIndex:.*\bAND\b.*
+id
+3
+
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_binding ignore index(ft_combo) where fts_match_word('needle',body) and fts_match_word('needle',title);
+{#REGEXP}^ERROR 1221 .*matching current TiFlash full-text index path.*
+
 mysql> drop table test.fts_ci_binding;
 
 # PLAN-024. A missing index error must not destroy the prepared statement.
