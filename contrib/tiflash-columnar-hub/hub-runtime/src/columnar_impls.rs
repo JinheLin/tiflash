@@ -196,6 +196,7 @@ impl From<kvengine::table::fts::FtsRuntimeStats> for FTSRuntimeStats {
             index_cross_source_mvcc_output_count: stats.index_cross_source_mvcc_output_count,
             index_cross_source_mvcc_time_sum_ns: stats.index_cross_source_mvcc_time_sum_ns,
             index_prepare_time_sum_ns: stats.index_prepare_time_sum_ns,
+            fallback_score_time_sum_ns: stats.fallback_score_time_sum_ns,
         }
     }
 }

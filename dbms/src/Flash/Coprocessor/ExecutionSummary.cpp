@@ -93,6 +93,7 @@ std::shared_ptr<const tipb::FTSExecutionSummary> mergeFTS(
     result->set_index_cross_source_mvcc_time_sum_ns(
         result->index_cross_source_mvcc_time_sum_ns() + other.index_cross_source_mvcc_time_sum_ns());
     result->set_index_prepare_time_sum_ns(result->index_prepare_time_sum_ns() + other.index_prepare_time_sum_ns());
+    result->set_fallback_score_time_sum_ns(result->fallback_score_time_sum_ns() + other.fallback_score_time_sum_ns());
     return result;
 }
 } // namespace
@@ -136,6 +137,7 @@ void FTSExecutionContext::merge(const FTSRuntimeStats & reader)
     other.set_index_cross_source_mvcc_output_count(reader.index_cross_source_mvcc_output_count);
     other.set_index_cross_source_mvcc_time_sum_ns(reader.index_cross_source_mvcc_time_sum_ns);
     other.set_index_prepare_time_sum_ns(reader.index_prepare_time_sum_ns);
+    other.set_fallback_score_time_sum_ns(reader.fallback_score_time_sum_ns);
 
     std::lock_guard lock(mutex);
     summary = mergeFTS(summary, other);
