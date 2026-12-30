@@ -280,6 +280,44 @@ pub mod root {
         }
         #[repr(C)]
         #[derive(Debug, Default, Copy, Clone)]
+        pub struct FTSRuntimeStats {
+            pub index_query_time_sum_ns: u64,
+            pub shard_count: u64,
+            pub full_fallback_shard_count: u64,
+            pub tantivy_index_count: u64,
+            pub merge_mvcc_time_sum_ns: u64,
+            pub merge_mvcc_output_count: u64,
+            pub index_hit_count: u64,
+            pub unindexed_read_count: u64,
+            pub fallback_eval_count: u64,
+            pub fallback_eval_time_sum_ns: u64,
+            pub fallback_match_count: u64,
+            pub fts_candidate_count: u64,
+            pub row_lookup_time_sum_ns: u64,
+            pub used_row_lookup: u64,
+            pub shard_query_time_sum_ns: u64,
+            pub full_fallback_query_time_sum_ns: u64,
+            pub unindexed_read_time_sum_ns: u64,
+            pub query_token_count: u64,
+            pub row_lookup_count: u64,
+            pub tantivy_segment_count: u64,
+            pub expanded_term_count: u64,
+            pub top_k_output_count: u64,
+            pub tokenize_time_sum_ns: u64,
+            pub bm25_stats_time_sum_ns: u64,
+            pub score_time_sum_ns: u64,
+            pub top_k_time_sum_ns: u64,
+            pub tantivy_match_count: u64,
+            pub index_source_visible_count: u64,
+            pub index_cross_source_mvcc_input_count: u64,
+            pub index_cross_source_mvcc_output_count: u64,
+            pub index_cross_source_mvcc_time_sum_ns: u64,
+            pub index_prepare_time_sum_ns: u64,
+        }
+        const _: [(); 32 * std::mem::size_of::<u64>()] =
+            [(); std::mem::size_of::<FTSRuntimeStats>()];
+        #[repr(C)]
+        #[derive(Debug, Default, Copy, Clone)]
         pub struct ColumnarScanStats {
             pub mvcc_input_rows: u64,
             pub mvcc_input_bytes: u64,
@@ -963,7 +1001,7 @@ pub mod root {
                 arg3: root::DB::RawVoidPtr,
             ) -> u32;
         }
-        pub const RAFT_STORE_PROXY_VERSION: u64 = 14258800410269017668;
+        pub const RAFT_STORE_PROXY_VERSION: u64 = 2268109094009252159;
         pub const RAFT_STORE_PROXY_MAGIC_NUMBER: u32 = 324508639;
     }
 }

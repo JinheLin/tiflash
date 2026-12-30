@@ -52,6 +52,8 @@ struct ExecutionSummary
 
     DM::ScanContextPtr scan_context;
     ColumnarScanContextPtr columnar_scan_context;
+    /// Remote summaries are copied before aggregation. Keep their FTS snapshots immutable.
+    std::shared_ptr<const tipb::FTSExecutionSummary> fts;
 
     ExecutionSummary();
 

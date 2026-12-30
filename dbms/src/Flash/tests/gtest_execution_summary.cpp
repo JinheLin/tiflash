@@ -12,8 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <Flash/Coprocessor/ColumnarScanContext.h>
+#include <Flash/Coprocessor/DAGContext.h>
+#include <Flash/Coprocessor/ExecutionSummary.h>
 #include <Flash/Mpp/MPPTaskStatistics.h>
 #include <Flash/Mpp/MPPTunnelSet.h>
+#include <Flash/Statistics/ExecutionSummaryHelper.h>
 #include <Flash/Statistics/ExecutorStatisticsCollector.h>
 #include <Flash/Statistics/traverseExecutors.h>
 #include <Interpreters/Context.h>
@@ -25,6 +29,145 @@ namespace DB
 {
 namespace tests
 {
+#if ENABLE_NEXT_GEN_COLUMNAR
+TEST(FTSExecutionContextTest, MergeReadersAndSerialize)
+{
+    FTSExecutionContext context;
+    context.merge({});
+    ASSERT_EQ(context.snapshot(), nullptr);
+
+    FTSRuntimeStats indexed{
+        .index_query_time_sum_ns = 1,
+        .shard_count = 2,
+        .full_fallback_shard_count = 3,
+        .tantivy_index_count = 4,
+        .merge_mvcc_time_sum_ns = 5,
+        .merge_mvcc_output_count = 6,
+        .index_hit_count = 7,
+        .unindexed_read_count = 8,
+        .fallback_eval_count = 9,
+        .fallback_eval_time_sum_ns = 10,
+        .fallback_match_count = 11,
+        .fts_candidate_count = 12,
+        .row_lookup_time_sum_ns = 13,
+        .used_row_lookup = 1,
+        .shard_query_time_sum_ns = 15,
+        .full_fallback_query_time_sum_ns = 16,
+        .unindexed_read_time_sum_ns = 17,
+        .query_token_count = 18,
+        .row_lookup_count = 19,
+        .tantivy_segment_count = 20,
+        .expanded_term_count = 21,
+        .top_k_output_count = 22,
+        .tokenize_time_sum_ns = 23,
+        .bm25_stats_time_sum_ns = 24,
+        .score_time_sum_ns = 25,
+        .top_k_time_sum_ns = 26,
+        .tantivy_match_count = 27,
+        .index_source_visible_count = 28,
+        .index_cross_source_mvcc_input_count = 29,
+        .index_cross_source_mvcc_output_count = 30,
+        .index_cross_source_mvcc_time_sum_ns = 31,
+        .index_prepare_time_sum_ns = 32,
+    };
+    context.merge(indexed);
+    const auto first = context.snapshot();
+    ASSERT_NE(first, nullptr);
+    context.merge({
+        .shard_count = 1,
+        .full_fallback_shard_count = 1,
+        .fts_candidate_count = 7,
+        .query_token_count = indexed.query_token_count,
+    });
+
+    ExecutionSummary local;
+    local.columnar_scan_context = std::make_shared<ColumnarScanContext>();
+    local.fts = context.snapshot();
+    DAGContext dag_context(1);
+    tipb::ExecutorExecutionSummary wire;
+    fillTiExecutionSummary(dag_context, &wire, local, "TableScan_1", true, false);
+    ASSERT_TRUE(wire.has_fts());
+    ASSERT_TRUE(wire.has_columnar_scan_context());
+    ASSERT_EQ(first->shard_count(), indexed.shard_count);
+    const auto & pb = wire.fts();
+    ASSERT_EQ(pb.index_query_time_sum_ns(), indexed.index_query_time_sum_ns);
+    ASSERT_EQ(pb.shard_count(), indexed.shard_count + 1);
+    ASSERT_EQ(pb.full_fallback_shard_count(), indexed.full_fallback_shard_count + 1);
+    ASSERT_EQ(pb.tantivy_index_count(), indexed.tantivy_index_count);
+    ASSERT_EQ(pb.merge_mvcc_time_sum_ns(), indexed.merge_mvcc_time_sum_ns);
+    ASSERT_EQ(pb.merge_mvcc_output_count(), indexed.merge_mvcc_output_count);
+    ASSERT_EQ(pb.index_hit_count(), indexed.index_hit_count);
+    ASSERT_EQ(pb.unindexed_read_count(), indexed.unindexed_read_count);
+    ASSERT_EQ(pb.fallback_eval_count(), indexed.fallback_eval_count);
+    ASSERT_EQ(pb.fallback_eval_time_sum_ns(), indexed.fallback_eval_time_sum_ns);
+    ASSERT_EQ(pb.fallback_match_count(), indexed.fallback_match_count);
+    ASSERT_EQ(pb.fts_candidate_count(), indexed.fts_candidate_count + 7);
+    ASSERT_EQ(pb.row_lookup_time_sum_ns(), indexed.row_lookup_time_sum_ns);
+    ASSERT_TRUE(pb.used_row_lookup());
+    ASSERT_EQ(pb.shard_query_time_sum_ns(), indexed.shard_query_time_sum_ns);
+    ASSERT_EQ(pb.full_fallback_query_time_sum_ns(), indexed.full_fallback_query_time_sum_ns);
+    ASSERT_EQ(pb.unindexed_read_time_sum_ns(), indexed.unindexed_read_time_sum_ns);
+    ASSERT_EQ(pb.query_token_count(), indexed.query_token_count);
+    ASSERT_EQ(pb.row_lookup_count(), indexed.row_lookup_count);
+    ASSERT_EQ(pb.tantivy_segment_count(), indexed.tantivy_segment_count);
+    ASSERT_EQ(pb.expanded_term_count(), indexed.expanded_term_count);
+    ASSERT_EQ(pb.top_k_output_count(), indexed.top_k_output_count);
+    ASSERT_EQ(pb.tokenize_time_sum_ns(), indexed.tokenize_time_sum_ns);
+    ASSERT_EQ(pb.bm25_stats_time_sum_ns(), indexed.bm25_stats_time_sum_ns);
+    ASSERT_EQ(pb.score_time_sum_ns(), indexed.score_time_sum_ns);
+    ASSERT_EQ(pb.top_k_time_sum_ns(), indexed.top_k_time_sum_ns);
+    ASSERT_EQ(pb.tantivy_match_count(), indexed.tantivy_match_count);
+    ASSERT_EQ(pb.index_source_visible_count(), indexed.index_source_visible_count);
+    ASSERT_EQ(pb.index_cross_source_mvcc_input_count(), indexed.index_cross_source_mvcc_input_count);
+    ASSERT_EQ(pb.index_cross_source_mvcc_output_count(), indexed.index_cross_source_mvcc_output_count);
+    ASSERT_EQ(pb.index_cross_source_mvcc_time_sum_ns(), indexed.index_cross_source_mvcc_time_sum_ns);
+    ASSERT_EQ(pb.index_prepare_time_sum_ns(), indexed.index_prepare_time_sum_ns);
+}
+#endif
+
+TEST(FTSExecutionContextTest, RemoteAggregationPreservesQueryProperties)
+{
+    ExecutionSummary summary;
+    tipb::ExecutorExecutionSummary wire;
+    summary.init(wire);
+    ASSERT_EQ(summary.fts, nullptr);
+
+    auto * stats = wire.mutable_fts();
+    stats->set_shard_count(2);
+    stats->set_query_token_count(3);
+    stats->set_index_hit_count(8);
+    stats->set_used_row_lookup(true);
+    stats->set_row_lookup_count(5);
+    summary.init(wire);
+    const auto original = summary;
+    summary.merge(wire);
+    summary.merge(original);
+    ASSERT_NE(original.fts, nullptr);
+    ASSERT_EQ(original.fts->shard_count(), 2);
+    ASSERT_NE(summary.fts, nullptr);
+    ASSERT_EQ(summary.fts->shard_count(), 6);
+    ASSERT_EQ(summary.fts->index_hit_count(), 24);
+    ASSERT_TRUE(summary.fts->used_row_lookup());
+    ASSERT_EQ(summary.fts->row_lookup_count(), 15);
+    ASSERT_EQ(summary.fts->query_token_count(), 3);
+
+    stats->set_query_token_count(4);
+    summary.merge(wire);
+    summary.merge(original);
+    ASSERT_FALSE(summary.fts->has_query_token_count());
+    stats->clear_query_token_count();
+    summary.init(wire);
+    summary.merge(original);
+    ASSERT_FALSE(summary.fts->has_query_token_count());
+
+    wire.clear_fts();
+    summary.init(wire);
+    ASSERT_EQ(summary.fts, nullptr);
+    DAGContext dag_context(1);
+    fillTiExecutionSummary(dag_context, &wire, summary, "TableScan_1", true, false);
+    ASSERT_FALSE(wire.has_fts());
+}
+
 class ExecutionSummaryTestRunner : public DB::tests::ExecutorTest
 {
 public:

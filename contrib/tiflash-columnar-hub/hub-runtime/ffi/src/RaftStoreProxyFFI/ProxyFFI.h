@@ -211,6 +211,48 @@ struct RustStrWithViewVec {
   RawRustPtr inner;
 };
 
+struct FTSRuntimeStats {
+  uint64_t index_query_time_sum_ns;
+  uint64_t shard_count;
+  uint64_t full_fallback_shard_count;
+  uint64_t tantivy_index_count;
+  uint64_t merge_mvcc_time_sum_ns;
+  uint64_t merge_mvcc_output_count;
+  uint64_t index_hit_count;
+  uint64_t unindexed_read_count;
+  uint64_t fallback_eval_count;
+  uint64_t fallback_eval_time_sum_ns;
+  uint64_t fallback_match_count;
+  uint64_t fts_candidate_count;
+  uint64_t row_lookup_time_sum_ns;
+  uint64_t used_row_lookup;
+  uint64_t shard_query_time_sum_ns;
+  uint64_t full_fallback_query_time_sum_ns;
+  uint64_t unindexed_read_time_sum_ns;
+  uint64_t query_token_count;
+  uint64_t row_lookup_count;
+  uint64_t tantivy_segment_count;
+  uint64_t expanded_term_count;
+  uint64_t top_k_output_count;
+  uint64_t tokenize_time_sum_ns;
+  uint64_t bm25_stats_time_sum_ns;
+  uint64_t score_time_sum_ns;
+  uint64_t top_k_time_sum_ns;
+  uint64_t tantivy_match_count;
+  uint64_t index_source_visible_count;
+  uint64_t index_cross_source_mvcc_input_count;
+  uint64_t index_cross_source_mvcc_output_count;
+  uint64_t index_cross_source_mvcc_time_sum_ns;
+  uint64_t index_prepare_time_sum_ns;
+};
+static_assert(sizeof(FTSRuntimeStats) == 32 * sizeof(uint64_t));
+
+// Optional, versioned separately to keep the shared proxy-helper layout stable.
+#if defined(__GNUC__) || defined(__clang__)
+extern "C" FTSRuntimeStats tiflash_columnar_fts_runtime_stats_v1(
+    ColumnarReaderPtr) __attribute__((weak));
+#endif
+
 struct ColumnarScanStats {
   uint64_t mvcc_input_rows;
   uint64_t mvcc_input_bytes;
