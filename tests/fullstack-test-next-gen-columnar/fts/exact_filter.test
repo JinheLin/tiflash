@@ -16,10 +16,10 @@
 mysql> drop table if exists test.fts_ci_exact;
 mysql> create table test.fts_ci_exact (
     id int primary key, body text, i bigint, u bigint unsigned, flag boolean, b bit(1), f double, e enum('red','blue'),
-    ts timestamp null, dt datetime, yr year, d date, tm time,
+    ts timestamp null, ts_nn timestamp not null default '2000-01-01 00:00:00', dt datetime, yr year, d date, tm time,
     fulltext index ft(body with (standard), i with (exact), u with (exact),
     flag with (exact), b with (exact), f with (exact), e with (exact), ts with (exact), dt with (exact),
-    yr with (exact), d with (exact), tm with (exact)));
+    ts_nn with (exact), yr with (exact), d with (exact), tm with (exact)));
 
 func> wait_table test fts_ci_exact
 func> fts_state pause fts_ci_exact
@@ -33,9 +33,11 @@ mysql> set time_zone='+00:00'; insert into test.fts_ci_exact (id, body, ts, yr, 
     (5,'spring','2024-03-10 09:30:00',2024,'2024-03-10','09:30:00'),
     (6,'spring','2024-03-10 10:30:00',2023,'2024-03-11','10:30:00'),
     (7,'other','2024-03-10 10:30:00',2024,'2024-03-10','09:30:00');
-mysql> set time_zone='+00:00'; insert into test.fts_ci_exact (id, body, ts) values
-    (8,'autumn','2024-11-03 08:30:00'), (9,'autumn','2024-11-03 09:30:00'),
-    (10,'other','2024-11-03 09:30:00'), (11,'autumn','2024-11-03 10:30:00');
+mysql> set time_zone='+00:00'; insert into test.fts_ci_exact (id, body, ts, ts_nn) values
+    (8,'autumn','2024-11-03 08:30:00','2024-11-03 08:30:00'),
+    (9,'autumn','2024-11-03 09:30:00','2024-11-03 09:30:00'),
+    (10,'other','2024-11-03 09:30:00','2024-11-03 09:30:00'),
+    (11,'autumn','2024-11-03 10:30:00','2024-11-03 10:30:00');
 
 for> phase unindexed indexed mixed
 func> fts_state prepare {phase} fts_ci_exact "id in (1,5,9)" body
@@ -150,6 +152,28 @@ mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America
 | 8  | 1          | 30           |
 | 9  | 1          | 30           |
 +----+------------+--------------+
+
+# A repeated wall time requires a residual comparison. Neither UTC instant may lose its score.
+mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America/Los_Angeles';
+    with baseline as (
+        select id, fts_match_word('autumn', body) as s from test.fts_ci_exact where fts_match_word('autumn', body)),
+    filtered as (
+        select id, fts_match_word('autumn', body) as s from test.fts_ci_exact where fts_match_word('autumn', body) and ts_nn='2024-11-03 01:30:00')
+    select f.id, b.s > 0 and abs(f.s - b.s) < 1e-6 as same_score from filtered f left join baseline b on f.id = b.id order by f.id;
+id	same_score
+8	1
+9	1
+
+# The following hour has only one UTC key.
+mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America/Los_Angeles';
+    select id from test.fts_ci_exact where fts_match_word('autumn', body) and ts_nn='2024-11-03 02:30:00';
+id
+11
+
+# An OR cannot leave the timestamp comparison above the scan without missing rows.
+mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='America/Los_Angeles';
+    select id from test.fts_ci_exact where fts_match_word('absent', body) or ts_nn='2024-11-03 01:30:00';
+{#REGEXP}^ERROR 1221 .*matching .*full-text index.*
 
 mysql> set session tidb_isolation_read_engines='tiflash'; set time_zone='+00:00';
     select id from test.fts_ci_exact where fts_match_word('autumn', body) and ts='2024-11-03 09:30:00';
