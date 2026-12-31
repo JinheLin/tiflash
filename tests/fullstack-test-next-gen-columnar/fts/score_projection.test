@@ -65,9 +65,54 @@ mysql> set session tidb_isolation_read_engines='tiflash';
 | 4  |
 +----+
 
+# A correlated item on either side of the score must preserve both values.
+# An unrelated scalar subquery must still allow the outer copy of the same match.
+# Referencing the baseline twice also checks the width of materialized scores.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    with baseline as (
+        select id, fts_match_word('smith', last_name) as s from test.fts_ci_addr where fts_match_word('smith', last_name)),
+    hits as (
+        select 'first' as form, t.id, fts_match_word('smith', last_name) as s, (select t.id) as copied from test.fts_ci_addr t where fts_match_word('smith', last_name)
+        union all (select 'last', (select t.id), fts_match_word('smith', last_name), t.id from test.fts_ci_addr t where fts_match_word('smith', last_name)
+            order by fts_match_word('smith', last_name) desc limit 2)
+        union all (select 'cte', id, s, id from baseline)
+        union all select 'repeated', id, s, k from (
+            select id, last_name, fts_match_word('smith', last_name) as s, (select 1) as k from test.fts_ci_addr where fts_match_word('smith', last_name)
+        ) x where fts_match_word('smith', last_name))
+    select h.form, h.id, h.copied, b.s > 0 and abs(h.s - b.s) < 1e-6 as same_score from hits h left join baseline b on h.id = b.id order by h.form, h.id;
+form	id	copied	same_score
+cte	1	1	1
+cte	4	4	1
+first	1	1	1
+first	4	4	1
+last	1	1	1
+last	4	4	1
+repeated	1	1	1
+repeated	4	1	1
+
 func> fts_state check {phase} fts_ci_addr "id=4" last_name
 endfor>
 func> fts_state resume
+
+# TiDB #74342. The matching score remains valid when simplification removes the scan.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where fts_match_word('smith', last_name) and false;
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where fts_match_word('smith', last_name) and id=1 and id=2;
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where fts_match_word('smith', last_name) and fts_match_word('smith', last_name) and false;
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where (fts_match_word('smith', last_name) or fts_match_word('smith', last_name)) and false;
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where not (not fts_match_word('smith', last_name) or id=1) and false;
+    select fts_match_word('smith', last_name) from test.fts_ci_addr where not (not fts_match_word('smith', last_name) or id=1) and id=1;
+    select fts_match_word('smith', last_name), (select t.id) from test.fts_ci_addr t where fts_match_word('smith', last_name) and false;
+
+# Empty results still require a matching WHERE term.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select fts_match_word('doe', last_name) from test.fts_ci_addr where fts_match_word('smith', last_name) and false;
+{#REGEXP}^ERROR 1221 .*FTS_MATCH_WORD.*WHERE.*
+
+# The unbound expression must not be folded to a constant before validation.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_addr where fts_match_word('smith', last_name with parser ngram) is not null;
+{#REGEXP}^ERROR 1221 .*
 
 # Project the base column, its virtual length and the score together.
 mysql> alter table test.fts_ci_addr add column name_len int as (char_length(first_name)) virtual;
