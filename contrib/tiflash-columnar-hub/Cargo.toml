@@ -3,18 +3,18 @@ members = ["gen-proxy-ffi", "hub-runtime"]
 resolver = "2"
 
 [workspace.dependencies]
-api_version = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
-builtin_dfs = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
+api_version = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
+builtin_dfs = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
 chrono = { version = "=0.4.34", default-features = true }
-cloud_encryption = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
-keys = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
-kvengine = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
-kvenginepb = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
+cloud_encryption = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
+keys = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
+kvengine = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
+kvenginepb = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
 kvproto = { git = "https://github.com/pingcap/kvproto.git", rev = "d80b6c5e7821b55f78092caead501ab0f00102da" }
-pd_client = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08", default-features = false }
+pd_client = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09", default-features = false }
 prometheus = { version = "=0.13.0", features = ["nightly", "push"], default-features = true }
-security = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08", default-features = false }
-tikv_util = { git = "https://github.com/pingcap/ticse.git", rev = "26f20e0a196c884e98d258ed891810be0c0b7e08" }
+security = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09", default-features = false }
+tikv_util = { git = "https://github.com/pingcap/ticse.git", rev = "dc69b412ca834078a3ef4eb1603446ad73c0df09" }
 url = { version = "2", default-features = true }
 
 [patch.crates-io]
