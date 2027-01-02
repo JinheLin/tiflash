@@ -57,7 +57,7 @@ dependencies = [
 [[package]]
 name = "aliyun"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "aws",
@@ -169,7 +169,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 [[package]]
 name = "api_version"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "bitflags 1.3.2",
  "bytes",
@@ -402,7 +402,7 @@ dependencies = [
 [[package]]
 name = "aws"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -883,7 +883,7 @@ dependencies = [
 [[package]]
 name = "azure"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "azure_core",
@@ -1172,7 +1172,7 @@ dependencies = [
 [[package]]
 name = "builtin_dfs"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "api_version",
  "async-trait",
@@ -1233,7 +1233,7 @@ dependencies = [
 [[package]]
 name = "case_macros"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "workspace-hack",
 ]
@@ -1458,7 +1458,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 [[package]]
 name = "clara_fts"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "anyhow",
  "base64 0.13.1",
@@ -1486,7 +1486,7 @@ dependencies = [
 [[package]]
 name = "cloud"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "derive_more",
@@ -1507,7 +1507,7 @@ dependencies = [
 [[package]]
 name = "cloud_encryption"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "aliyun",
  "aws",
@@ -1554,7 +1554,7 @@ dependencies = [
 [[package]]
 name = "codec"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "byteorder",
  "error_code",
@@ -1579,7 +1579,7 @@ dependencies = [
 [[package]]
 name = "collections"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "fxhash",
  "tikv_alloc",
@@ -2215,7 +2215,7 @@ dependencies = [
 [[package]]
 name = "encryption"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "byteorder",
@@ -2251,7 +2251,7 @@ dependencies = [
 [[package]]
 name = "engine_traits"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "bytes",
  "case_macros",
@@ -2345,7 +2345,7 @@ dependencies = [
 [[package]]
 name = "error_code"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "grpcio",
  "kvproto",
@@ -2444,7 +2444,7 @@ checksum = "9f1f227452a390804cdb637b74a86990f2a7d7ba4b7d5693aac9b4dd6defd8d6"
 [[package]]
 name = "file_system"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "collections",
  "crc32fast",
@@ -2718,7 +2718,7 @@ dependencies = [
 [[package]]
 name = "gcp"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "base64 0.13.1",
@@ -3615,7 +3615,7 @@ dependencies = [
 [[package]]
 name = "keys"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "byteorder",
  "kvproto",
@@ -3629,7 +3629,7 @@ dependencies = [
 [[package]]
 name = "kvengine"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "aligned-vec",
  "aliyun",
@@ -3742,7 +3742,7 @@ dependencies = [
 [[package]]
 name = "kvenginepb"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "protobuf 2.8.0",
  "protobuf-codegen-pure",
@@ -4021,7 +4021,7 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 [[package]]
 name = "log_wrappers"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "hex 0.4.3",
  "protobuf 2.8.0",
@@ -4500,7 +4500,7 @@ checksum = "269bca4c2591a28585d6bf10d9ed0332b7d76900a1b02bec41bdc3a2cdcda107"
 [[package]]
 name = "online_config"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "online_config_derive",
  "serde",
@@ -4510,7 +4510,7 @@ dependencies = [
 [[package]]
 name = "online_config_derive"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4604,7 +4604,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 [[package]]
 name = "ownedbytes"
 version = "0.7.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "stable_deref_trait",
 ]
@@ -4701,7 +4701,7 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 [[package]]
 name = "pd_client"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "bstr",
@@ -5539,7 +5539,7 @@ dependencies = [
 [[package]]
 name = "recovery"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "dashmap 6.2.1",
  "http 0.2.12",
@@ -5739,7 +5739,7 @@ dependencies = [
 [[package]]
 name = "rfenginepb"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "bytes",
  "protobuf 2.8.0",
@@ -6065,7 +6065,7 @@ dependencies = [
 [[package]]
 name = "schema"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "api_version",
  "async-trait",
@@ -6104,7 +6104,7 @@ checksum = "d68f2ec51b097e4c1a75b681a8bec621909b5e91f15bb7b840c4f2f7b01148b2"
 [[package]]
 name = "security"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "aliyun",
  "aws",
@@ -6820,7 +6820,7 @@ dependencies = [
 [[package]]
 name = "tantivy"
 version = "0.22.1"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "aho-corasick",
  "arc-swap 1.9.1",
@@ -6870,7 +6870,7 @@ dependencies = [
 [[package]]
 name = "tantivy-bitpacker"
 version = "0.6.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "bitpacking",
 ]
@@ -6878,7 +6878,7 @@ dependencies = [
 [[package]]
 name = "tantivy-columnar"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "downcast-rs",
  "fastdivide",
@@ -6893,7 +6893,7 @@ dependencies = [
 [[package]]
 name = "tantivy-common"
 version = "0.7.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "async-trait",
  "byteorder",
@@ -6916,7 +6916,7 @@ dependencies = [
 [[package]]
 name = "tantivy-query-grammar"
 version = "0.22.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "nom 7.1.3",
 ]
@@ -6924,7 +6924,7 @@ dependencies = [
 [[package]]
 name = "tantivy-sstable"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "tantivy-bitpacker",
  "tantivy-common",
@@ -6935,7 +6935,7 @@ dependencies = [
 [[package]]
 name = "tantivy-stacker"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "murmurhash32",
  "rand_distr",
@@ -6945,7 +6945,7 @@ dependencies = [
 [[package]]
 name = "tantivy-tokenizer-api"
 version = "0.3.0"
-source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#48f97022ac06aa1c776820063895e1ae467654b8"
+source = "git+https://github.com/pingcap/tantivy.git?branch=cse-0.22.1#2afab3f510c44531ed4e35d5fc4889c321ece873"
 dependencies = [
  "serde",
 ]
@@ -6977,7 +6977,7 @@ dependencies = [
 [[package]]
 name = "tencentcloud"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "aws",
@@ -7079,7 +7079,7 @@ dependencies = [
 [[package]]
 name = "tidb_query_common"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "anyhow",
  "api_version",
@@ -7106,7 +7106,7 @@ dependencies = [
 [[package]]
 name = "tidb_query_datatype"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "api_version",
  "base64 0.13.1",
@@ -7222,7 +7222,7 @@ dependencies = [
 [[package]]
 name = "tikv_alloc"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "fxhash",
  "lazy_static",
@@ -7233,7 +7233,7 @@ dependencies = [
 [[package]]
 name = "tikv_util"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "arc-swap 1.9.1",
  "async-channel",
@@ -7607,7 +7607,7 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 [[package]]
 name = "trace_event"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "arc-swap 1.9.1",
  "bitflags 1.3.2",
@@ -7697,7 +7697,7 @@ dependencies = [
 [[package]]
 name = "tracker"
 version = "0.0.1"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "collections",
  "crossbeam-utils",
@@ -7731,7 +7731,7 @@ dependencies = [
 [[package]]
 name = "txn_types"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "bitflags 1.3.2",
  "byteorder",
@@ -7972,7 +7972,7 @@ checksum = "051eb1abcf10076295e815102942cc58f9d5e3b4560e46e53c21e8ff6f3af7b1"
 [[package]]
 name = "volcengine"
 version = "0.1.0"
-source = "git+https://github.com/pingcap/ticse.git?rev=26f20e0a196c884e98d258ed891810be0c0b7e08#26f20e0a196c884e98d258ed891810be0c0b7e08"
+source = "git+https://github.com/pingcap/ticse.git?rev=dc69b412ca834078a3ef4eb1603446ad73c0df09#dc69b412ca834078a3ef4eb1603446ad73c0df09"
 dependencies = [
  "async-trait",
  "aws",
