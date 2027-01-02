@@ -48,6 +48,11 @@ func> fts_state check {phase} fts_ci_multi_index "id=3" title body
 endfor>
 func> fts_state resume
 
+# Both fields have an index, but no single index covers the conjunction.
+mysql> set session tidb_isolation_read_engines='tiflash';
+    select id from test.fts_ci_multi_index where fts_match_word('apple', title) and fts_match_word('apple', body);
+{#REGEXP}^ERROR 1221 .*single full-text index.*
+
 mysql> update test.fts_ci_multi_index set title='pear' where id=1;
 
 mysql> set session tidb_isolation_read_engines='tiflash'; select id from test.fts_ci_multi_index where fts_match_word('apple', title);
